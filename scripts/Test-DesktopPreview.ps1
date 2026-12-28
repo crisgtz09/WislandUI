@@ -16,6 +16,8 @@ public static class DesktopPreviewProbe
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    public static string ForegroundClass() { return ClassName(GetForegroundWindow()); }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     public static string ClassName(IntPtr window)
     {
@@ -75,7 +77,16 @@ try {
     if ($process.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Preview exposes a top-level application window' }
     $rect = [DesktopPreviewProbe]::Bounds($window)
     Write-Host "Desktop widget attached: $($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top), no top-level window"
+    $desktopShell = $null
     try {
+        $desktopShell = New-Object -ComObject Shell.Application
+        $desktopShell.MinimizeAll()
+        Start-Sleep -Seconds 2
+        if ([DesktopPreviewProbe]::Find($process.Id) -eq [IntPtr]::Zero) { throw 'Widget disappeared when the desktop was shown' }
+        $foreground = [DesktopPreviewProbe]::ForegroundClass()
+        if ($foreground -notin @('', 'Progman', 'WorkerW', 'Shell_TrayWnd', 'SHELLDLL_DefView')) {
+            throw "Desktop was not the foreground surface ($foreground)"
+        }
         Add-Type -AssemblyName System.Drawing
         $bitmap = [System.Drawing.Bitmap]::new($rect.Right - $rect.Left, $rect.Bottom - $rect.Top)
         try {
@@ -86,6 +97,8 @@ try {
         } finally { $bitmap.Dispose() }
     } catch {
         Write-Warning "Screenshot unavailable: $_"
+    } finally {
+        if ($null -ne $desktopShell) { $desktopShell.UndoMinimizeALL() }
     }
 } catch {
     $log = Join-Path $env:LOCALAPPDATA 'WislandUI\startup.log'
