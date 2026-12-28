@@ -24,4 +24,18 @@
     <ProjectReference Include="../../Adapters/WislandUI.Adapters.Memory/WislandUI.Adapters.Memory.csproj" />
     <ProjectReference Include="../../Adapters/WislandUI.Adapters.Sqlite/WislandUI.Adapters.Sqlite.csproj" />
   </ItemGroup>
+  <Target Name="PublishWinUIResources" AfterTargets="Publish" Condition="'$(WindowsPackageType)' == 'None'">
+    <PropertyGroup>
+      <_AppPriPath>$(ProjectPriFullPath)</_AppPriPath>
+      <_AppPriPath Condition="'$(_AppPriPath)' == ''">$(TargetDir)$(AssemblyName).pri</_AppPriPath>
+    </PropertyGroup>
+    <Error Condition="!Exists('$(_AppPriPath)')" Text="The application resource index was not generated: $(_AppPriPath)" />
+    <Copy SourceFiles="$(_AppPriPath)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <_CompiledXaml Include="$(TargetDir)**\*.xbf" Exclude="$(PublishDir)**\*.xbf;$(TargetDir)publish\**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_CompiledXaml)"
+          DestinationFiles="@(_CompiledXaml->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

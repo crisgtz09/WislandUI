@@ -22,10 +22,32 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Publish Windows x64 preview
         run: dotnet publish src/Host/WislandUI.Host/WislandUI.Host.csproj --configuration Release -p:Platform=x64 --runtime win-x64 --self-contained true --output artifacts/wislandui-win-x64
-      - name: Verify executable
+      - name: Verify executable and resources
         shell: pwsh
         run: |
           if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.exe)) { throw 'Preview executable not found' }
+          if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.pri)) { throw 'Application resource index not found' }
+      - name: Verify preview starts
+        shell: pwsh
+        run: |
+          $directory = (Resolve-Path artifacts/wislandui-win-x64).Path
+          $process = Start-Process -FilePath (Join-Path $directory WislandUI.exe) -WorkingDirectory $directory -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            do {
+              Start-Sleep -Milliseconds 500
+              $process.Refresh()
+              if ($process.HasExited) { throw "Preview exited before showing a window ($($process.ExitCode))" }
+            } while ($process.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline)
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Preview window did not appear' }
+            Start-Sleep -Seconds 5
+            $process.Refresh()
+            if ($process.HasExited) { throw "Preview exited unexpectedly ($($process.ExitCode))" }
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Preview window disappeared' }
+            Write-Host 'Preview window opened successfully'
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: wislandui-win-x64-preview
