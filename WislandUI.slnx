@@ -1,0 +1,6 @@
+<Solution>
+  <Folder Name="/src/Core/">
+    <Project Path="src/Core/WislandUI.Domain/WislandUI.Domain.csproj" />
+    <Project Path="src/Core/WislandUI.Application/WislandUI.Application.csproj" />
+  </Folder>
+</Solution>
