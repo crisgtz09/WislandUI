@@ -9,6 +9,12 @@ artifacts/
 *.suo
 *.pfx
 *.snk
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3-shm
+*.sqlite3-wal
 .env
 .env.*
 !.env.example
