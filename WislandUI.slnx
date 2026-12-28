@@ -3,4 +3,10 @@
     <Project Path="src/Core/WislandUI.Domain/WislandUI.Domain.csproj" />
     <Project Path="src/Core/WislandUI.Application/WislandUI.Application.csproj" />
   </Folder>
+  <Folder Name="/src/Adapters/">
+    <Project Path="src/Adapters/WislandUI.Adapters.Memory/WislandUI.Adapters.Memory.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/WislandUI.Core.Tests/WislandUI.Core.Tests.csproj" />
+  </Folder>
 </Solution>
