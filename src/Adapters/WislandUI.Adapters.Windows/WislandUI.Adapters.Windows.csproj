@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../Core/WislandUI.Application/WislandUI.Application.csproj" />
+    <InternalsVisibleTo Include="WislandUI.Platform.Tests" />
+  </ItemGroup>
+</Project>

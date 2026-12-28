@@ -6,9 +6,11 @@
   <Folder Name="/src/Adapters/">
     <Project Path="src/Adapters/WislandUI.Adapters.Memory/WislandUI.Adapters.Memory.csproj" />
     <Project Path="src/Adapters/WislandUI.Adapters.Sqlite/WislandUI.Adapters.Sqlite.csproj" />
+    <Project Path="src/Adapters/WislandUI.Adapters.Windows/WislandUI.Adapters.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/WislandUI.Core.Tests/WislandUI.Core.Tests.csproj" />
     <Project Path="tests/WislandUI.Persistence.Tests/WislandUI.Persistence.Tests.csproj" />
+    <Project Path="tests/WislandUI.Platform.Tests/WislandUI.Platform.Tests.csproj" />
   </Folder>
 </Solution>
