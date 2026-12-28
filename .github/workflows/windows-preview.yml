@@ -1,0 +1,34 @@
+name: Windows Preview
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  publish-preview:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+      - name: Publish Windows x64 preview
+        run: dotnet publish src/Host/WislandUI.Host/WislandUI.Host.csproj --configuration Release -p:Platform=x64 --runtime win-x64 --self-contained true --output artifacts/wislandui-win-x64
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.exe)) { throw 'Preview executable not found' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wislandui-win-x64-preview
+          path: artifacts/wislandui-win-x64/
+          if-no-files-found: error
+          retention-days: 7
