@@ -20,6 +20,7 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../../Adapters/WislandUI.Adapters.Desktop/WislandUI.Adapters.Desktop.csproj" />
     <ProjectReference Include="../../Adapters/WislandUI.Adapters.Windows/WislandUI.Adapters.Windows.csproj" />
     <ProjectReference Include="../../Adapters/WislandUI.Adapters.Memory/WislandUI.Adapters.Memory.csproj" />
     <ProjectReference Include="../../Adapters/WislandUI.Adapters.Sqlite/WislandUI.Adapters.Sqlite.csproj" />

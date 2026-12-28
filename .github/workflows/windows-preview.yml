@@ -27,27 +27,15 @@ jobs:
         run: |
           if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.exe)) { throw 'Preview executable not found' }
           if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.pri)) { throw 'Application resource index not found' }
-      - name: Verify preview starts
+      - name: Verify desktop integration
         shell: pwsh
-        run: |
-          $directory = (Resolve-Path artifacts/wislandui-win-x64).Path
-          $process = Start-Process -FilePath (Join-Path $directory WislandUI.exe) -WorkingDirectory $directory -PassThru
-          try {
-            $deadline = (Get-Date).AddSeconds(30)
-            do {
-              Start-Sleep -Milliseconds 500
-              $process.Refresh()
-              if ($process.HasExited) { throw "Preview exited before showing a window ($($process.ExitCode))" }
-            } while ($process.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline)
-            if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Preview window did not appear' }
-            Start-Sleep -Seconds 5
-            $process.Refresh()
-            if ($process.HasExited) { throw "Preview exited unexpectedly ($($process.ExitCode))" }
-            if ($process.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Preview window disappeared' }
-            Write-Host 'Preview window opened successfully'
-          } finally {
-            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
-          }
+        run: ./scripts/Test-DesktopPreview.ps1 -Directory artifacts/wislandui-win-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-preview-screenshot
+          path: desktop-preview.png
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         with:
           name: wislandui-win-x64-preview

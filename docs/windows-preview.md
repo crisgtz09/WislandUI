@@ -1,10 +1,10 @@
 # Windows preview
 
-The initial WinUI host is a self-contained, unpackaged Windows 11 x64 application. The host is intentionally outside the platform-independent solution. Its composition root supplies platform adapters to the application ports.
+WislandUI is a self-contained, unpackaged Windows 11 x64 application. WinUI is the application host; the desktop adapter owns the native Explorer integration and lightweight layered widget rendering. The composition root connects adapters to the application ports.
 
-The clock reads local time each second and battery status every thirty seconds. Its default widget is written to the local layout database and restored at startup. The host converts monitor-relative device-independent coordinates into native pixels using the window DPI, and falls back to the primary monitor when a stored display is unavailable.
+The clock is a nonactivating, click-through child of the desktop shell below the icon layer. It is excluded from the taskbar and Alt+Tab. The default layout is placed at the upper-right edge of the primary display; prior preview defaults are migrated once. The clock reads local time and refreshes battery status every thirty seconds. The persisted layout uses monitor-relative device-independent coordinates and falls back to the primary monitor.
 
-The preview uses a borderless window with Desktop Acrylic. It does not yet register widgets as a desktop layer or support layout editing. Transparency depends on the system compositor and its settings.
+Right-click the WislandUI notification-area icon and select Salir de WislandUI to exit. The desktop adapter relies on Explorer shell internals and does not display a floating fallback if a suitable layer cannot be found. The current preview does not restore the widget after Explorer restarts. Its surface uses per-pixel translucency, not wallpaper blur; widget editing and interactive system controls are separate milestones.
 
 ## Build
 
@@ -14,6 +14,6 @@ On Windows 11 with the .NET 10 SDK:
 dotnet publish src/Host/WislandUI.Host/WislandUI.Host.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o artifacts/wislandui-win-x64
 ```
 
-Run `WislandUI.exe` from its published directory. Keep the accompanying files together. The preview uses no administrator privileges and stores its database under the local application data directory.
+Run `WislandUI.exe` from its published directory. Keep the accompanying files together. The preview uses no administrator privileges and stores its database and diagnostic log under the local application data directory.
 
-The Windows Preview workflow publishes a temporary build artifact. A signed installer and interactive desktop validation are separate milestones.
+Windows Preview checks that the published process creates and retains a visible, layered, nonactivating Explorer child and exposes no top-level application window before uploading the build. The workflow uses a Windows runner; rendering on individual Windows 11 installations remains a separate validation step.
