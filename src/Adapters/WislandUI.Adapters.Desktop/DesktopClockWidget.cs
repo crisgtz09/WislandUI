@@ -15,6 +15,9 @@ public sealed class DesktopClockWidget : IDisposable
     private readonly UISettings settings = new();
     private readonly IDesktopInfo desktop;
     private readonly LayeredWidgetSurface surface;
+    private readonly Task<Bitmap?> wallpaper;
+    private Bitmap? frost;
+    private bool loaded;
     private BatteryStatus? battery;
     private int tick;
     private bool firstFrame = true;
@@ -27,6 +30,9 @@ public sealed class DesktopClockWidget : IDisposable
         var layer = ExplorerDesktopLayer.Find();
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y),
             new Size(bounds.Width, bounds.Height));
+        var screen = displays.First(d => d.Bounds.X <= bounds.X && d.Bounds.Y <= bounds.Y &&
+            bounds.X < (long)d.Bounds.X + d.Bounds.Width && bounds.Y < (long)d.Bounds.Y + d.Bounds.Height).Bounds;
+        wallpaper = Task.Run(() => WallpaperFrost.Load(screen, bounds));
     }
 
     public static WidgetPlacement DefaultPlacement(DisplayInfo display)
@@ -46,7 +52,13 @@ public sealed class DesktopClockWidget : IDisposable
         }
 
         var time = desktop.GetLocalTime();
-        if (!firstFrame && lastTime is DateTimeOffset previous && previous.Date == time.Date &&
+        bool changed = !loaded && wallpaper.IsCompleted;
+        if (changed)
+        {
+            loaded = true;
+            frost = wallpaper.GetAwaiter().GetResult();
+        }
+        if (!changed && !firstFrame && lastTime is DateTimeOffset previous && previous.Date == time.Date &&
             previous.Hour == time.Hour && previous.Minute == time.Minute && Equals(previousBattery, battery))
         {
             surface.MaintainOrder();
@@ -63,8 +75,8 @@ public sealed class DesktopClockWidget : IDisposable
             (bitmap.Height - DefaultHeight * scale) / 2);
         graphics.ScaleTransform(scale, scale);
 
-        var material = new GlassMaterial(settings.GetColorValue(UIColorType.Background).G > 127, 204);
-        material.Paint(graphics, new RectangleF(1, 1, DefaultWidth - 2, DefaultHeight - 2), 26);
+        var material = new GlassMaterial(settings.GetColorValue(UIColorType.Background).G > 127, frost is null ? (byte)204 : (byte)122);
+        material.Paint(graphics, new RectangleF(1, 1, DefaultWidth - 2, DefaultHeight - 2), 26, frost);
         using var dateFont = new Font("Segoe UI Semibold", 14, GraphicsUnit.Pixel);
         using var clock = new Font("Segoe UI Light", 62, GraphicsUnit.Pixel);
         using var label = new Font("Segoe UI Semibold", 12, GraphicsUnit.Pixel);
@@ -100,5 +112,10 @@ public sealed class DesktopClockWidget : IDisposable
         lastTime = time;
     }
 
-    public void Dispose() => surface.Dispose();
+    public void Dispose()
+    {
+        surface.Dispose();
+        if (loaded) frost?.Dispose();
+        else _ = wallpaper.ContinueWith(task => task.Result?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
+    }
 }

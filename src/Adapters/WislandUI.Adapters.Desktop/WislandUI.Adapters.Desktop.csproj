@@ -5,6 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="WislandUI.Desktop.Tests" />
     <ProjectReference Include="../../Core/WislandUI.Application/WislandUI.Application.csproj" />
   </ItemGroup>
 </Project>

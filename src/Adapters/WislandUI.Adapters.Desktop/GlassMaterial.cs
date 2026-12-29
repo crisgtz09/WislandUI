@@ -6,9 +6,16 @@ internal readonly record struct GlassMaterial(bool Light, byte Opacity)
 {
     public Color Ink => Light ? Color.FromArgb(26, 27, 32) : Color.White;
 
-    public void Paint(Graphics graphics, RectangleF bounds, float radius)
+    public void Paint(Graphics graphics, RectangleF bounds, float radius, Bitmap? frost)
     {
         using var path = Rounded(bounds, radius);
+        if (frost is not null)
+        {
+            using var texture = new TextureBrush(frost, WrapMode.TileFlipXY);
+            texture.TranslateTransform(bounds.X, bounds.Y);
+            texture.ScaleTransform(bounds.Width / frost.Width, bounds.Height / frost.Height);
+            graphics.FillPath(texture, path);
+        }
         using var tint = new SolidBrush(Color.FromArgb(Opacity,
             Light ? Color.FromArgb(249, 249, 252) : Color.FromArgb(23, 24, 30)));
         graphics.FillPath(tint, path);
