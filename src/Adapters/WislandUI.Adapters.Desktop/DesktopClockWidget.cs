@@ -1,3 +1,4 @@
+using Windows.UI.ViewManagement;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.Globalization;
@@ -9,8 +10,9 @@ namespace WislandUI.Adapters.Desktop;
 
 public sealed class DesktopClockWidget : IDisposable
 {
-    public const int DefaultWidth = 260;
-    public const int DefaultHeight = 152;
+    public const int DefaultWidth = 328;
+    public const int DefaultHeight = 120;
+    private readonly UISettings settings = new();
     private readonly IDesktopInfo desktop;
     private readonly LayeredWidgetSurface surface;
     private BatteryStatus? battery;
@@ -64,59 +66,46 @@ public sealed class DesktopClockWidget : IDisposable
         graphics.Clear(Color.Transparent);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        graphics.ScaleTransform(bitmap.Width / (float)DefaultWidth, bitmap.Height / (float)DefaultHeight);
+        float scale = Math.Min(bitmap.Width / (float)DefaultWidth, bitmap.Height / (float)DefaultHeight);
+        graphics.TranslateTransform((bitmap.Width - DefaultWidth * scale) / 2,
+            (bitmap.Height - DefaultHeight * scale) / 2);
+        graphics.ScaleTransform(scale, scale);
 
-        var bounds = new RectangleF(1, 1, DefaultWidth - 2, DefaultHeight - 2);
-        using var shape = Rounded(bounds, 22);
-        using var gradient = new LinearGradientBrush(bounds, Color.FromArgb(218, 40, 56, 73),
-            Color.FromArgb(194, 16, 23, 35), LinearGradientMode.ForwardDiagonal);
-        graphics.FillPath(gradient, shape);
-        using var outline = new Pen(Color.FromArgb(78, 233, 244, 255), 1);
-        graphics.DrawPath(outline, shape);
-
-        var culture = CultureInfo.CurrentCulture;
-        using var small = new Font("Segoe UI", 12, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var medium = new Font("Segoe UI", 11, FontStyle.Bold, GraphicsUnit.Pixel);
-        using var clock = new Font("Segoe UI", 51, FontStyle.Regular, GraphicsUnit.Pixel);
-        using var muted = new SolidBrush(Color.FromArgb(226, 214, 230, 242));
-        using var white = new SolidBrush(Color.FromArgb(255, 246, 250, 254));
-        using var accent = new SolidBrush(Color.FromArgb(255, 118, 233, 195));
-        using var track = new SolidBrush(Color.FromArgb(64, 255, 255, 255));
-        using var right = new StringFormat { Alignment = StringAlignment.Far };
-        graphics.DrawString(time.ToString("dddd", culture), medium, muted, 18, 17);
-        graphics.DrawString(time.ToString("d MMM", culture), small, muted, new RectangleF(125, 17, 116, 20), right);
-        bool hasBattery = battery is { IsPresent: true, Percentage: not null };
-        graphics.DrawString(time.ToString("HH:mm", CultureInfo.InvariantCulture), clock, white, 13, hasBattery ? 35 : 47);
-
-        if (hasBattery && battery?.Percentage is int percentage)
+        var material = new GlassMaterial(settings.GetColorValue(UIColorType.Background).G > 127, 204);
+        material.Paint(graphics, new RectangleF(1, 1, DefaultWidth - 2, DefaultHeight - 2), 26);
+        using var dateFont = new Font("Segoe UI Semibold", 14, GraphicsUnit.Pixel);
+        using var clock = new Font("Segoe UI Light", 62, GraphicsUnit.Pixel);
+        using var label = new Font("Segoe UI Semibold", 12, GraphicsUnit.Pixel);
+        using var ink = new SolidBrush(material.Ink);
+        using var coral = new SolidBrush(material.Light ? Color.FromArgb(176, 42, 36) : Color.FromArgb(255, 105, 97));
+        using var line = new StringFormat(StringFormat.GenericTypographic)
         {
-            var trackRect = new RectangleF(19, 120, 166, 5);
-            using var trackShape = Rounded(trackRect, 2.5f);
-            graphics.FillPath(track, trackShape);
+            FormatFlags = StringFormatFlags.NoWrap,
+            Trimming = StringTrimming.EllipsisCharacter
+        };
+        CultureInfo culture = CultureInfo.CurrentCulture;
+        string pattern = culture.TwoLetterISOLanguageName == "es" ? "dddd d 'de' MMMM" : "dddd, MMMM d";
+        graphics.DrawString(time.ToString(pattern, culture), dateFont, coral, new RectangleF(20, 12, 288, 22), line);
+        graphics.DrawString(time.ToString("H:mm", culture), clock, ink, 18, 34, line);
+
+        if (battery is { IsPresent: true, Percentage: int percentage })
+        {
+            using var track = new SolidBrush(Color.FromArgb(55, material.Ink));
+            using var bar = GlassMaterial.Rounded(new RectangleF(240, 83, 64, 5), 2.5f);
+            graphics.FillPath(track, bar);
             if (percentage > 0)
             {
-                var fill = new RectangleF(trackRect.X, trackRect.Y, trackRect.Width * percentage / 100f, trackRect.Height);
-                using var fillShape = Rounded(fill, Math.Min(2.5f, fill.Width / 2));
-                graphics.FillPath(accent, fillShape);
+                float width = 64 * percentage / 100f;
+                using var fill = GlassMaterial.Rounded(new RectangleF(240, 83, width, 5), Math.Min(width / 2, 2.5f));
+                graphics.FillPath(ink, fill);
             }
-            graphics.DrawString($"{percentage}%", medium, white, new RectangleF(188, 113, 53, 21), right);
+            line.Alignment = StringAlignment.Far;
+            graphics.DrawString($"{percentage}%", label, ink, new RectangleF(240, 61, 64, 20), line);
         }
 
         surface.Present(bitmap, firstFrame);
         firstFrame = false;
         lastTime = time;
-    }
-
-    private static GraphicsPath Rounded(RectangleF rect, float radius)
-    {
-        var path = new GraphicsPath();
-        float diameter = radius * 2;
-        path.AddArc(rect.Left, rect.Top, diameter, diameter, 180, 90);
-        path.AddArc(rect.Right - diameter, rect.Top, diameter, diameter, 270, 90);
-        path.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(rect.Left, rect.Bottom - diameter, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
     }
 
     public void Dispose() => surface.Dispose();

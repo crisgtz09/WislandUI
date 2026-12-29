@@ -96,7 +96,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         string directory = DataDirectory();
-        var catalog = new InMemoryWidgetCatalog([new WidgetDefinition("clock", 220, 140)]);
+        var catalog = new InMemoryWidgetCatalog([new WidgetDefinition("clock", 220, 100)]);
         IWidgetLayout layout = new WidgetLayoutService(catalog, new SqliteWidgetLayoutStore(Path.Combine(directory, "layout.sqlite3")));
 
         var widgets = await layout.ListAsync();
@@ -105,9 +105,11 @@ public partial class App : Microsoft.UI.Xaml.Application
         {
             widget = await layout.AddAsync("clock", DesktopClockWidget.DefaultPlacement(primary));
         }
-        else if (widget.Placement is { X: 24, Y: 40, Width: 300, Height: 172 })
+        else if (widget.Placement is { X: 24, Y: 40, Width: 300, Height: 172 } or
+                 { Y: 24, Width: 260, Height: 152 })
         {
-            var display = displays.FirstOrDefault(item => item.Id == widget.Placement.MonitorId) ?? primary;
+            var display = displays.FirstOrDefault(item => item.Id == widget.Placement.MonitorId);
+            if (display is null) return new StartupLayout(widget, displays);
             widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(display)) ?? widget;
         }
 
