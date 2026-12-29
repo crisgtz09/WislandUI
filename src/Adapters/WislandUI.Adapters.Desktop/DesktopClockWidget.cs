@@ -18,14 +18,22 @@ public sealed class DesktopClockWidget : IDisposable
     private readonly Task<Bitmap?> wallpaper;
     private Bitmap? frost;
     private bool loaded;
+    private readonly ClockFace face;
     private BatteryStatus? battery;
     private int tick;
     private bool firstFrame = true;
     private DateTimeOffset? lastTime;
 
-    public DesktopClockWidget(IDesktopInfo desktop, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays)
+    public DesktopClockWidget(IDesktopInfo desktop, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays,
+        ClockFace face = ClockFace.Digital)
     {
         this.desktop = desktop;
+        this.face = face;
+        if (face != ClockFace.Digital)
+        {
+            int x = (int)Math.Clamp((long)placement.X + placement.Width - SquareClock.Side, 0, int.MaxValue);
+            placement = new WidgetPlacement(placement.MonitorId, x, placement.Y, SquareClock.Side, SquareClock.Side);
+        }
         var bounds = WidgetViewport.Resolve(placement, displays);
         var layer = ExplorerDesktopLayer.Find();
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y),
@@ -44,7 +52,7 @@ public sealed class DesktopClockWidget : IDisposable
     public void Refresh()
     {
         var previousBattery = battery;
-        if (firstFrame || ++tick >= 30)
+        if (face == ClockFace.Digital && (firstFrame || ++tick >= 30))
         {
             tick = 0;
             try { battery = desktop.GetBatteryStatus(); }
@@ -58,7 +66,7 @@ public sealed class DesktopClockWidget : IDisposable
             loaded = true;
             frost = wallpaper.GetAwaiter().GetResult();
         }
-        if (!changed && !firstFrame && lastTime is DateTimeOffset previous && previous.Date == time.Date &&
+        if (face != ClockFace.Analog && !changed && !firstFrame && lastTime is DateTimeOffset previous && previous.Date == time.Date &&
             previous.Hour == time.Hour && previous.Minute == time.Minute && Equals(previousBattery, battery))
         {
             surface.MaintainOrder();
@@ -70,13 +78,25 @@ public sealed class DesktopClockWidget : IDisposable
         graphics.Clear(Color.Transparent);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        float scale = Math.Min(bitmap.Width / (float)DefaultWidth, bitmap.Height / (float)DefaultHeight);
-        graphics.TranslateTransform((bitmap.Width - DefaultWidth * scale) / 2,
-            (bitmap.Height - DefaultHeight * scale) / 2);
+        int widthDip = face == ClockFace.Digital ? DefaultWidth : SquareClock.Side;
+        int heightDip = face == ClockFace.Digital ? DefaultHeight : SquareClock.Side;
+        float scale = Math.Min(bitmap.Width / (float)widthDip, bitmap.Height / (float)heightDip);
+        graphics.TranslateTransform((bitmap.Width - widthDip * scale) / 2,
+            (bitmap.Height - heightDip * scale) / 2);
         graphics.ScaleTransform(scale, scale);
 
         var material = new GlassMaterial(settings.GetColorValue(UIColorType.Background).G > 127, frost is null ? (byte)204 : (byte)122);
-        material.Paint(graphics, new RectangleF(1, 1, DefaultWidth - 2, DefaultHeight - 2), 26, frost);
+        material.Paint(graphics, new RectangleF(1, 1, widthDip - 2, heightDip - 2), 26, frost);
+        if (face == ClockFace.Digital) DrawDigital(graphics, time, material);
+        else SquareClock.Draw(graphics, time, face, material);
+
+        surface.Present(bitmap, firstFrame);
+        firstFrame = false;
+        lastTime = time;
+    }
+
+    private void DrawDigital(Graphics graphics, DateTimeOffset time, GlassMaterial material)
+    {
         using var dateFont = new Font("Segoe UI Semibold", 14, GraphicsUnit.Pixel);
         using var clock = new Font("Segoe UI Light", 62, GraphicsUnit.Pixel);
         using var label = new Font("Segoe UI Semibold", 12, GraphicsUnit.Pixel);
@@ -106,10 +126,6 @@ public sealed class DesktopClockWidget : IDisposable
             line.Alignment = StringAlignment.Far;
             graphics.DrawString($"{percentage}%", label, ink, new RectangleF(240, 61, 64, 20), line);
         }
-
-        surface.Present(bitmap, firstFrame);
-        firstFrame = false;
-        lastTime = time;
     }
 
     public void Dispose()
