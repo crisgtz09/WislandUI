@@ -18,6 +18,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private StartupLayout layout = null!;
     private int topologyTicks;
     private bool recovering;
+    private ClockFace face;
     private DesktopTray? tray;
     private DispatcherQueueTimer? timer;
     private Mutex? instance;
@@ -49,7 +50,13 @@ public partial class App : Microsoft.UI.Xaml.Application
             layout = await Task.Run(() => LoadLayoutAsync(desktop));
             widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays);
             widget.Refresh();
-            tray = new DesktopTray(Stop);
+            tray = new DesktopTray(Stop, selected =>
+            {
+                if (selected == face) return;
+                face = selected;
+                widget?.Dispose();
+                widget = null;
+            });
             timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += OnTick;
@@ -77,7 +84,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     widget?.Dispose();
                     widget = null;
                     layout = layout with { Displays = displays };
-                    widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays);
+                    widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, face);
                 }
             }
 
