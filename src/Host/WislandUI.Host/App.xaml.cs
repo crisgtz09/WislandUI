@@ -56,7 +56,8 @@ public partial class App : Microsoft.UI.Xaml.Application
                 face = selected;
                 widget?.Dispose();
                 widget = null;
-            });
+            }, MoveClockAsync);
+            tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
             timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += OnTick;
@@ -68,6 +69,28 @@ public partial class App : Microsoft.UI.Xaml.Application
             WriteLog(exception.ToString());
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
+        }
+    }
+
+    private async Task MoveClockAsync(DisplayInfo destination)
+    {
+        try
+        {
+            var placement = layout.Widget.Placement;
+            var source = WidgetViewport.Find(placement.MonitorId, layout.Displays)
+                ?? layout.Displays.FirstOrDefault(d => d.IsPrimary) ?? layout.Displays.First();
+            var target = WidgetViewport.Transfer(placement, source, destination);
+            var current = layout;
+            var moved = await Task.Run(async () => await current.Store.MoveAsync(current.Widget.Id, target));
+            if (moved is null || tray is null) return;
+            layout = layout with { Widget = moved };
+            widget?.Dispose();
+            widget = null;
+        }
+        catch (Exception exception)
+        {
+            WriteLog(exception.ToString());
+            DesktopTray.ShowStartupError("No se pudo mover el reloj a la pantalla seleccionada.");
         }
     }
 
@@ -84,6 +107,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     widget?.Dispose();
                     widget = null;
                     layout = layout with { Displays = displays };
+                    tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
                     widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, face);
                 }
             }
@@ -145,7 +169,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                  { Y: 24, Width: 260, Height: 152 })
         {
             var display = WidgetViewport.Find(widget.Placement.MonitorId, displays);
-            if (display is null) return new StartupLayout(widget, displays);
+            if (display is null) return new StartupLayout(widget, displays, layout);
             widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(display)) ?? widget;
         }
         else if (WidgetViewport.Find(widget.Placement.MonitorId, displays) is { } connected &&
@@ -156,7 +180,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             widget = await layout.MoveAsync(widget.Id, migrated) ?? widget;
         }
 
-        return new StartupLayout(widget, displays);
+        return new StartupLayout(widget, displays, layout);
     }
 
     private static string DataDirectory()
@@ -181,5 +205,5 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (UnauthorizedAccessException) { }
     }
 
-    private sealed record StartupLayout(WidgetInstance Widget, IReadOnlyList<DisplayInfo> Displays);
+    private sealed record StartupLayout(WidgetInstance Widget, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
 }
