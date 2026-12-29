@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using WislandUI.Domain.Desktop;
 
 namespace WislandUI.Adapters.Desktop;
 
@@ -117,16 +116,6 @@ public sealed class ExplorerDesktopLayer
         }
     }
 
-    public static double GetScale(DisplayInfo display)
-    {
-        var center = new NativePoint(display.WorkArea.X + display.WorkArea.Width / 2,
-            display.WorkArea.Y + display.WorkArea.Height / 2);
-        var monitor = MonitorFromPoint(center, 2);
-        return monitor != IntPtr.Zero && GetDpiForMonitor(monitor, 0, out uint dpi, out _) == 0 && dpi > 0
-            ? dpi / 96.0
-            : 1.0;
-    }
-
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint(int x, int y)
     {
@@ -161,10 +150,4 @@ public sealed class ExplorerDesktopLayer
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr MonitorFromPoint(NativePoint point, uint flags);
-
-    [DllImport("shcore.dll")]
-    private static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint x, out uint y);
 }

@@ -23,23 +23,15 @@ public sealed class DesktopClockWidget : IDisposable
     public DesktopClockWidget(IDesktopInfo desktop, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays)
     {
         this.desktop = desktop;
-        var display = displays.FirstOrDefault(item => item.Id == placement.MonitorId)
-            ?? displays.FirstOrDefault(item => item.IsPrimary)
-            ?? displays.First();
-        var work = display.WorkArea;
-        double scale = ExplorerDesktopLayer.GetScale(display);
-        int width = (int)Math.Clamp(Math.Round(placement.Width * scale), 1, work.Width);
-        int height = (int)Math.Clamp(Math.Round(placement.Height * scale), 1, work.Height);
-        int x = (int)Math.Clamp(work.X + Math.Round(placement.X * scale), work.X, (long)work.X + work.Width - width);
-        int y = (int)Math.Clamp(work.Y + Math.Round(placement.Y * scale), work.Y, (long)work.Y + work.Height - height);
-
+        var bounds = WidgetViewport.Resolve(placement, displays);
         var layer = ExplorerDesktopLayer.Find();
-        surface = new LayeredWidgetSurface(layer, layer.ToClient(x, y), new Size(width, height));
+        surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y),
+            new Size(bounds.Width, bounds.Height));
     }
 
     public static WidgetPlacement DefaultPlacement(DisplayInfo display)
     {
-        int available = (int)Math.Floor(display.WorkArea.Width / ExplorerDesktopLayer.GetScale(display));
+        int available = (int)Math.Floor(display.WorkArea.Width / display.Scale);
         return new WidgetPlacement(display.Id, Math.Max(0, available - DefaultWidth - 24), 24, DefaultWidth, DefaultHeight);
     }
 
