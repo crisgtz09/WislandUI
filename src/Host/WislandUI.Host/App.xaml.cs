@@ -14,6 +14,10 @@ namespace WislandUI.Host;
 public partial class App : Microsoft.UI.Xaml.Application
 {
     private DesktopClockWidget? widget;
+    private IDesktopInfo desktop = null!;
+    private StartupLayout layout = null!;
+    private int topologyTicks;
+    private bool recovering;
     private DesktopTray? tray;
     private DispatcherQueueTimer? timer;
     private Mutex? instance;
@@ -37,12 +41,12 @@ public partial class App : Microsoft.UI.Xaml.Application
                 return;
             }
 
-            IDesktopInfo desktop = new DesktopInfoService(
+            desktop = new DesktopInfoService(
                 new SystemClock(TimeProvider.System),
                 new WindowsBatteryStatusReader(),
                 new WindowsDisplayTopology());
 
-            var layout = await Task.Run(() => LoadLayoutAsync(desktop));
+            layout = await Task.Run(() => LoadLayoutAsync(desktop));
             widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays);
             widget.Refresh();
             tray = new DesktopTray(Stop);
@@ -62,7 +66,32 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
-        try { widget?.Refresh(); }
+        try
+        {
+            if (widget is null || ++topologyTicks >= 5)
+            {
+                topologyTicks = 0;
+                var displays = desktop.GetDisplays();
+                if (widget is null || !layout.Displays.SequenceEqual(displays))
+                {
+                    widget?.Dispose();
+                    widget = null;
+                    layout = layout with { Displays = displays };
+                    widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays);
+                }
+            }
+
+            widget.Refresh();
+            if (recovering) WriteLog("Desktop clock restored.");
+            recovering = false;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            widget?.Dispose();
+            widget = null;
+            if (!recovering) WriteLog(exception.ToString());
+            recovering = true;
+        }
         catch (Exception exception)
         {
             WriteLog(exception.ToString());
@@ -108,9 +137,16 @@ public partial class App : Microsoft.UI.Xaml.Application
         else if (widget.Placement is { X: 24, Y: 40, Width: 300, Height: 172 } or
                  { Y: 24, Width: 260, Height: 152 })
         {
-            var display = displays.FirstOrDefault(item => item.Id == widget.Placement.MonitorId);
+            var display = WidgetViewport.Find(widget.Placement.MonitorId, displays);
             if (display is null) return new StartupLayout(widget, displays);
             widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(display)) ?? widget;
+        }
+        else if (WidgetViewport.Find(widget.Placement.MonitorId, displays) is { } connected &&
+                 connected.Id != widget.Placement.MonitorId)
+        {
+            var old = widget.Placement;
+            var migrated = new WidgetPlacement(connected.Id, old.X, old.Y, old.Width, old.Height);
+            widget = await layout.MoveAsync(widget.Id, migrated) ?? widget;
         }
 
         return new StartupLayout(widget, displays);
