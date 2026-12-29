@@ -1,3 +1,5 @@
+using WislandUI.Domain.Desktop;
+
 namespace WislandUI.Adapters.Desktop;
 
 public sealed class DesktopTray : IDisposable
@@ -5,8 +7,12 @@ public sealed class DesktopTray : IDisposable
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu;
 
-    public DesktopTray(Action exit, Action<ClockFace> select)
+    private readonly ToolStripMenuItem monitors = new("Mover a pantalla");
+    private readonly Func<DisplayInfo, Task> move;
+
+    public DesktopTray(Action exit, Action<ClockFace> select, Func<DisplayInfo, Task> move)
     {
+        this.move = move;
         menu = new ContextMenuStrip();
         var faces = new ToolStripMenuItem("Reloj");
         foreach (var (label, face) in new[] { ("Digital", ClockFace.Digital), ("Analógico", ClockFace.Analog), ("Vertical", ClockFace.Vertical) })
@@ -20,6 +26,7 @@ public sealed class DesktopTray : IDisposable
             faces.DropDownItems.Add(option);
         }
         menu.Items.Add(faces);
+        menu.Items.Add(monitors);
         menu.Items.Add("Salir de WislandUI", null, (_, _) => exit());
         icon = new NotifyIcon
         {
@@ -28,6 +35,30 @@ public sealed class DesktopTray : IDisposable
             ContextMenuStrip = menu,
             Visible = true
         };
+    }
+
+    public void SetDisplays(IReadOnlyList<DisplayInfo> displays, string preferredId)
+    {
+        while (monitors.DropDownItems.Count > 0)
+        {
+            var previous = monitors.DropDownItems[0];
+            monitors.DropDownItems.RemoveAt(0);
+            previous.Dispose();
+        }
+        foreach (var display in displays)
+        {
+            var label = $"{display.DeviceName.Split('\\').Last()} · {display.Bounds.Width} × {display.Bounds.Height} · {display.Scale:P0}";
+            if (display.IsPrimary) label += " (principal)";
+            var item = new ToolStripMenuItem(label) { Checked = display.Id == preferredId };
+            item.Click += async (_, _) =>
+            {
+                if (item.Checked) return;
+                monitors.Enabled = false;
+                try { await move(display); }
+                finally { if (!monitors.IsDisposed) monitors.Enabled = true; }
+            };
+            monitors.DropDownItems.Add(item);
+        }
     }
 
     public void Dispose()

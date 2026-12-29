@@ -8,6 +8,22 @@ public static class WidgetViewport
         => displays.FirstOrDefault(d => StringComparer.OrdinalIgnoreCase.Equals(d.Id, id))
             ?? displays.FirstOrDefault(d => StringComparer.OrdinalIgnoreCase.Equals(d.DeviceName, id));
 
+    public static WidgetPlacement Transfer(WidgetPlacement placement, DisplayInfo source, DisplayInfo destination)
+    {
+        int Map(int offset, int size, int from, int to)
+        {
+            double available = Math.Max(0, from / source.Scale - size);
+            double ratio = available == 0 ? 0 : Math.Clamp(offset / available, 0, 1);
+            double target = Math.Max(0, to / destination.Scale - size);
+            return (int)Math.Min(int.MaxValue, Math.Round(ratio * target));
+        }
+
+        return new WidgetPlacement(destination.Id,
+            Map(placement.X, placement.Width, source.WorkArea.Width, destination.WorkArea.Width),
+            Map(placement.Y, placement.Height, source.WorkArea.Height, destination.WorkArea.Height),
+            placement.Width, placement.Height);
+    }
+
     public static PixelBounds Resolve(WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays)
     {
         var display = Find(placement.MonitorId, displays)

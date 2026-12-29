@@ -25,6 +25,15 @@ public sealed class WidgetViewportTests
     }
 
     [Fact]
+    public void TransferKeepsRelativePositionAcrossDifferentScales()
+    {
+        var placement = new WidgetPlacement("panel", 796, 920, 328, 120);
+        var moved = WidgetViewport.Transfer(placement, Primary, Left);
+        Assert.Equal(new WidgetPlacement("external", 316, 1560, 328, 120), moved);
+        Assert.Equal(placement, WidgetViewport.Transfer(moved, Left, Primary));
+    }
+
+    [Fact]
     public void MissingTopologyCanBeRetried()
     {
         var placement = new WidgetPlacement("panel", 0, 0, 328, 120);
