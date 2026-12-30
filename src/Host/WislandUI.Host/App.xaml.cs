@@ -6,6 +6,7 @@ using WislandUI.Adapters.Memory.Widgets;
 using WislandUI.Adapters.Sqlite.Widgets;
 using WislandUI.Adapters.Windows.Desktop;
 using WislandUI.Application.Ports.Inbound;
+using WislandUI.Application.Ports.Outbound;
 using WislandUI.Application.UseCases;
 using WislandUI.Domain.Desktop;
 using WislandUI.Domain.Widgets;
@@ -15,6 +16,7 @@ namespace WislandUI.Host;
 public partial class App : Microsoft.UI.Xaml.Application
 {
     private DesktopClockWidget? widget;
+    private readonly ICleanDesktopSession cleanDesktop = new CleanDesktopSession();
     private SystemStatusWidget? statusWidget;
     private ISystemStatus systemStatus = null!;
     private DesktopOrganizer? organizer;
@@ -40,6 +42,13 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        var commandLine = Environment.GetCommandLineArgs();
+        if (commandLine.Length > 1 && commandLine[1] == CleanDesktopSession.WatchdogArgument)
+        {
+            await Task.Run(() => CleanDesktopSession.RunWatchdog(commandLine));
+            Exit();
+            return;
+        }
         try
         {
             instance = new Mutex(false, @"Local\WislandUI.DesktopPreview");
@@ -67,9 +76,15 @@ public partial class App : Microsoft.UI.Xaml.Application
             tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
             tray.EnableControlCenter(OpenControlCenter);
             tray.EnableOrganization(OpenOrganizer);
+            tray.EnableCleanMode(ToggleCleanMode);
             tray.EnableStatus(ToggleStatusAsync, MoveStatusAsync);
             UpdateStatusTray();
             RebuildChrome(layout.Displays);
+            if (commandLine.Contains("--clean-mode-check", StringComparer.OrdinalIgnoreCase))
+            {
+                cleanDesktop.TryEnable();
+                tray.SetCleanMode(cleanDesktop.Enabled);
+            }
             if (Environment.GetCommandLineArgs().Contains("--chrome-visual-check", StringComparer.OrdinalIgnoreCase))
             {
                 var capture = Path.Combine(DataDirectory(), "chrome-visual-check");
@@ -91,6 +106,13 @@ public partial class App : Microsoft.UI.Xaml.Application
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
         }
+    }
+
+    private void ToggleCleanMode()
+    {
+        bool changed = cleanDesktop.Enabled ? cleanDesktop.TryDisable() : cleanDesktop.TryEnable();
+        tray?.SetCleanMode(cleanDesktop.Enabled);
+        if (!changed) DesktopTray.ShowStartupError("Windows no permitió cambiar la visibilidad de los iconos. El escritorio permanece sin cambios.");
     }
 
     private void RebuildStatus()
@@ -266,6 +288,9 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         try
         {
+            bool wasClean = cleanDesktop.Enabled;
+            cleanDesktop.Refresh();
+            if (wasClean != cleanDesktop.Enabled) tray?.SetCleanMode(cleanDesktop.Enabled);
             foreach (var surface in chrome) surface.Refresh();
             if (++topologyTicks >= 5 || (gallery is null && widget is null))
             {
@@ -315,6 +340,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void Stop()
     {
+        cleanDesktop.Dispose();
         CloseChrome();
         organizer?.Dispose();
         organizer = null;

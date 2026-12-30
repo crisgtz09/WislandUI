@@ -9,6 +9,7 @@ public sealed class DesktopTray : IDisposable
 
     private readonly ToolStripMenuItem faces = new("Reloj");
     private readonly ToolStripMenuItem monitors = new("Mover a pantalla");
+    private readonly ToolStripMenuItem clean = new("Modo limpio");
     private readonly ToolStripMenuItem status = new("Estado del sistema");
     private readonly ToolStripMenuItem statusToggle = new("Mostrar widget");
     private readonly ToolStripMenuItem statusMonitors = new("Mover a pantalla");
@@ -59,6 +60,18 @@ public sealed class DesktopTray : IDisposable
         menu.Opening += (_, _) => invocation = Cursor.Position;
         item.Click += (_, _) => open(invocation.X, invocation.Y);
         menu.Items.Insert(1, item);
+    }
+
+    public void EnableCleanMode(Action toggle)
+    {
+        clean.Click += (_, _) => toggle();
+        menu.Items.Insert(2, clean);
+    }
+
+    public void SetCleanMode(bool enabled)
+    {
+        clean.Checked = enabled;
+        clean.Text = enabled ? "Restaurar iconos del escritorio" : "Modo limpio (ocultar iconos)";
     }
 
     public void EnableStatus(Func<Task> toggle, Func<DisplayInfo, Task> move)

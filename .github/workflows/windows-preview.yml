@@ -38,6 +38,9 @@ jobs:
       - name: Open the gallery and save its layout
         shell: pwsh
         run: ./scripts/Test-WidgetGallery.ps1 -Directory artifacts/wislandui-win-x64
+      - name: Verify clean desktop recovery
+        shell: pwsh
+        run: ./scripts/Test-CleanDesktop.ps1 -Directory artifacts/wislandui-win-x64
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-chrome-visuals
