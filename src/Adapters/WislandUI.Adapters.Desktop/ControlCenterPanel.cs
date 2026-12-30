@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -34,9 +35,9 @@ public sealed class ControlCenterPanel : IDisposable
         private ControlLayout layout;
         private bool editing;
         private bool busy;
-        private TrackBar? brightness;
+        private GlassSlider? brightness;
         private Label? brightnessLabel;
-        private TrackBar? volume;
+        private GlassSlider? volume;
         private Label? volumeLabel;
         private string? failure;
         private int revision;
@@ -112,8 +113,7 @@ public sealed class ControlCenterPanel : IDisposable
                     else if (tile == ControlTile.Brightness)
                     {
                         brightnessLabel = AddLabel(card, "Brillo", 14, 0, 300, 31);
-                        brightness = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None,
-                            Enabled = false, AccessibleName = "Brillo", BackColor = tint };
+                        brightness = new GlassSlider { Enabled = false, AccessibleName = "Brillo", ForeColor = ink };
                         Place(card, brightness, 10, 31, 304, 38);
                         brightness.MouseUp += async (_, _) => await WriteBrightness();
                         brightness.KeyUp += async (_, e) =>
@@ -125,8 +125,7 @@ public sealed class ControlCenterPanel : IDisposable
                     else if (tile == ControlTile.Volume)
                     {
                         volumeLabel = AddLabel(card, "Sonido", 14, 0, 300, 31);
-                        volume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None,
-                            Enabled = false, AccessibleName = "Sonido", BackColor = tint };
+                        volume = new GlassSlider { Enabled = false, AccessibleName = "Sonido", ForeColor = ink };
                         Place(card, volume, 10, 31, 304, 38);
                         volume.MouseUp += async (_, _) => await WriteVolume();
                         volume.KeyUp += async (_, e) =>
@@ -135,8 +134,19 @@ public sealed class ControlCenterPanel : IDisposable
                                 await WriteVolume();
                         };
                     }
-                    else actions[tile] = AddButton(card, NameOf(tile), 2, 2, w - 4, 71,
-                        () => ToggleRadio(tile), NameOf(tile));
+                    else
+                    {
+                        var button = AddButton(card, NameOf(tile), 8, 2, w - 16, 71,
+                            () => tile is ControlTile.Settings or ControlTile.FileExplorer ? Launch(tile) : ToggleRadio(tile), NameOf(tile));
+                        var icon = DrawTileIcon(tile);
+                        button.Image = icon;
+                        button.ImageAlign = ContentAlignment.MiddleLeft;
+                        button.TextAlign = ContentAlignment.MiddleLeft;
+                        button.TextImageRelation = TextImageRelation.ImageBeforeText;
+                        button.Padding = new Padding(Px(2), 0, 0, 0);
+                        button.Disposed += (_, _) => icon.Dispose();
+                        actions[tile] = button;
+                    }
                     column = wide ? 0 : (column + 1) % 2;
                     if (column == 0) row++;
                 }
@@ -185,6 +195,7 @@ public sealed class ControlCenterPanel : IDisposable
             {
                 foreach (var (tile, button) in actions.ToArray())
                 {
+                    if (tile is ControlTile.Settings or ControlTile.FileExplorer) continue;
                     if (tile == ControlTile.Battery)
                     {
                         var value = desktop.GetBatteryStatus();
@@ -199,13 +210,13 @@ public sealed class ControlCenterPanel : IDisposable
                         RadioState.On => "Activado", RadioState.Off => "Desactivado", _ => "No disponible"
                     });
                 }
-                if (brightness is not null && !brightness.Capture && !brightness.Focused)
+                if (brightness is not null && !brightness.Capture)
                 {
                     var value = await Task.Run(() => MonitorBrightness.Read(display));
                     if (IsDisposed || version != revision) return;
                     SetBrightness(value);
                 }
-                if (volume is not null && !volume.Capture && !volume.Focused)
+                if (volume is not null && !volume.Capture)
                 {
                     var value = await Task.Run(audio.Read);
                     if (IsDisposed || version != revision) return;
@@ -216,10 +227,66 @@ public sealed class ControlCenterPanel : IDisposable
             {
                 if (version == revision && !IsDisposed)
                 {
-                    foreach (var (tile, button) in actions) { button.Text = NameOf(tile) + "\nNo disponible"; button.Enabled = false; }
+                    foreach (var (tile, button) in actions)
+                        if (tile is not (ControlTile.Settings or ControlTile.FileExplorer)) { button.Text = NameOf(tile) + "\nNo disponible"; button.Enabled = false; }
                 }
             }
             finally { busy = false; }
+        }
+
+        private Task Launch(ControlTile tile)
+        {
+            try
+            {
+                string target = tile == ControlTile.Settings ? "ms-settings:" :
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
+                Close();
+            }
+            catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+            {
+                failure = "No se pudo abrir el acceso.";
+                Rebuild();
+            }
+            return Task.CompletedTask;
+        }
+
+        private Bitmap DrawTileIcon(ControlTile tile)
+        {
+            var bitmap = new Bitmap(Px(30), Px(30), PixelFormat.Format32bppPArgb);
+            using var g = Graphics.FromImage(bitmap);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.ScaleTransform(bitmap.Width / 30f, bitmap.Height / 30f);
+            using var circle = new SolidBrush(Color.FromArgb(52, ink));
+            g.FillEllipse(circle, 0, 0, 30, 30);
+            using var pen = new Pen(ink, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+            using var dot = new SolidBrush(ink);
+            switch (tile)
+            {
+                case ControlTile.Wifi:
+                    g.DrawArc(pen, 5, 7, 20, 20, 215, 110);
+                    g.DrawArc(pen, 9, 12, 12, 12, 215, 110);
+                    g.FillEllipse(dot, 13, 20, 4, 4);
+                    break;
+                case ControlTile.Bluetooth:
+                    g.DrawLines(pen, new Point[] { new(10, 9), new(21, 20), new(15, 25), new(15, 5), new(21, 10), new(10, 21) });
+                    break;
+                case ControlTile.Battery:
+                    g.DrawRectangle(pen, 6, 10, 17, 10);
+                    g.DrawLine(pen, 25, 13, 25, 17);
+                    g.FillRectangle(dot, 9, 13, 8, 4);
+                    break;
+                case ControlTile.Settings:
+                    g.DrawLine(pen, 7, 10, 23, 10);
+                    g.DrawLine(pen, 7, 20, 23, 20);
+                    g.FillEllipse(dot, 10, 7, 6, 6);
+                    g.FillEllipse(dot, 17, 17, 6, 6);
+                    break;
+                case ControlTile.FileExplorer:
+                    g.DrawLines(pen, new Point[] { new(6, 21), new(6, 9), new(13, 9), new(16, 12), new(24, 12), new(24, 21), new(6, 21) });
+                    break;
+            }
+            return bitmap;
         }
 
         private async Task ToggleRadio(ControlTile tile)
@@ -320,15 +387,30 @@ public sealed class ControlCenterPanel : IDisposable
         {
             ControlTile.Wifi => "Wi-Fi", ControlTile.Bluetooth => "Bluetooth",
             ControlTile.Brightness => "Brillo", ControlTile.Battery => "Batería", ControlTile.Volume => "Sonido",
+            ControlTile.Settings => "Ajustes", ControlTile.FileExplorer => "Archivos",
             _ => throw new ArgumentOutOfRangeException(nameof(tile))
         };
 
         private void CapturePreview()
         {
             Directory.CreateDirectory(captureDirectory!);
+            using var source = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            DrawToBitmap(source, new Rectangle(0, 0, Width, Height));
             using var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-            DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height));
-            bitmap.MakeTransparent(TransparencyKey);
+            using (var graphics = Graphics.FromImage(bitmap))
+            using (var visible = new Region())
+            {
+                visible.MakeEmpty();
+                foreach (var card in Controls.OfType<GlassCard>())
+                {
+                    using var shape = card.Region?.Clone();
+                    if (shape is null) continue;
+                    shape.Translate(card.Left, card.Top);
+                    visible.Union(shape);
+                }
+                graphics.SetClip(visible);
+                graphics.DrawImageUnscaled(source, 0, 0);
+            }
             bitmap.Save(Path.Combine(captureDirectory!, "control-center.png"), ImageFormat.Png);
         }
 
@@ -346,7 +428,8 @@ public sealed class ControlCenterPanel : IDisposable
             protected override void OnPaintBackground(PaintEventArgs e)
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                e.Graphics.Clear(BackColor);
+                using var background = new SolidBrush(BackColor);
+                e.Graphics.FillRectangle(background, ClientRectangle);
                 var material = new GlassMaterial(light, frost is null ? (byte)230 : (byte)116);
                 material.Paint(e.Graphics, new RectangleF(1, 1, Width - 2, Height - 2), Math.Min(radius, Math.Min(Width, Height) / 2f - 1), frost);
             }

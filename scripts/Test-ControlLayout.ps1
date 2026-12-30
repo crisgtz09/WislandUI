@@ -21,13 +21,14 @@ function Invoke-PanelAction([int]$ProcessId, [string]$Name) {
     throw "Control not found: $Name"
 }
 $capture = Join-Path $env:LOCALAPPDATA 'WislandUI\chrome-visual-check\control-center.png'
-if (Test-Path $capture) { Remove-Item -LiteralPath $capture }
 foreach ($action in @('Quitar Wi-Fi', 'Añadir Wi-Fi')) {
+    if (Test-Path $capture) { Remove-Item -LiteralPath $capture }
     $process = Start-Process -FilePath $exe -ArgumentList '--control-center','--control-visual-check' -PassThru
     try {
         $deadline = [datetime]::UtcNow.AddSeconds(30)
         while (-not (Test-Path $capture) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 250 }
         if (-not (Test-Path $capture)) { throw 'Control center visual render missing' }
+        if ($action -eq 'Quitar Wi-Fi') { Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/control-center.png') }
         Invoke-PanelAction $process.Id 'Editar'
         Invoke-PanelAction $process.Id $action
         Invoke-PanelAction $process.Id 'Listo'
@@ -39,4 +40,3 @@ foreach ($action in @('Quitar Wi-Fi', 'Añadir Wi-Fi')) {
     }
 }
 
-Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/control-center.png')
