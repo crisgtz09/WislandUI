@@ -296,12 +296,16 @@ public sealed class DesktopChrome : IDisposable
 
         void AddShortcut(string shortcut)
         {
-            if (entries.Count >= 12 || entries.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Target, shortcut))) return;
+            string label = Path.GetFileNameWithoutExtension(shortcut);
+            string[] explorerNames = ["File Explorer", "Windows Explorer", "Explorer", "Explorador de archivos", "Explorador de Windows"];
+            if (explorerNames.Contains(label, StringComparer.OrdinalIgnoreCase) ||
+                entries.Count >= 12 || entries.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Target, shortcut) ||
+                    StringComparer.OrdinalIgnoreCase.Equals(item.Label, label))) return;
             string? target = ResolveShortcutTarget(shortcut);
             string? processName = target is not null && Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetFileNameWithoutExtension(target) : null;
             if (processName is not null && entries.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.ProcessName, processName))) return;
-            entries.Add(new DockEntry(shortcut, Path.GetFileNameWithoutExtension(shortcut), processName, ReadIcon(target ?? shortcut)));
+            entries.Add(new DockEntry(shortcut, label, processName, ReadIcon(target ?? shortcut)));
         }
     }
 
