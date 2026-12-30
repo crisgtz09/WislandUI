@@ -19,12 +19,12 @@ public sealed class SystemStatusWidget : IDisposable
     private int ticks;
     private SystemStatus data = new(null, null);
 
-    public SystemStatusWidget(ISystemStatus source, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays)
+    public SystemStatusWidget(ISystemStatus source, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays, bool cleanDesktop = false)
     {
         this.source = source;
         var display = WidgetViewport.Find(placement.MonitorId, displays) ?? displays.FirstOrDefault(d => d.IsPrimary) ?? displays.First();
         var bounds = DesktopSurfaceLayout.ResolveWidget(placement, displays);
-        var layer = ExplorerDesktopLayer.Find();
+        var layer = ExplorerDesktopLayer.Find(cleanDesktop);
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y), new Size(bounds.Width, bounds.Height), "WislandUI System Status");
         wallpaper = Task.Run(() => WallpaperFrost.Load(display.Bounds, bounds));
     }
@@ -77,3 +77,4 @@ public sealed class SystemStatusWidget : IDisposable
         else _ = wallpaper.ContinueWith(task => task.Result?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
 }
+

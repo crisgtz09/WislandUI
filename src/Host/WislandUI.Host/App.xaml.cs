@@ -87,7 +87,12 @@ public partial class App : Microsoft.UI.Xaml.Application
                 if (!taskbar.TryEnable()) WriteLog("Windows taskbar auto-hide was not available.");
             }
             layout = await Task.Run(() => LoadLayoutAsync(desktop));
-            widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
+            if ((automaticProfile && !File.Exists(Path.Combine(DataDirectory(), "clean-desktop.disabled"))) ||
+                commandLine.Contains("--clean-mode-check", StringComparer.OrdinalIgnoreCase))
+            {
+                if (!cleanDesktop.TryEnable()) WriteLog("Clean desktop mode was not available.");
+            }
+            widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face, cleanDesktop.Enabled);
             widget.Refresh();
             RebuildStatus();
             tray = new DesktopTray(Stop, OpenGallery, SelectFaceAsync, MoveClockAsync);
@@ -102,20 +107,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             UpdateStatusTray();
             RebuildChrome(layout.Displays);
             layout = layout with { Displays = LayoutDisplays() };
-            if (automaticProfile)
-            {
-                if (!File.Exists(Path.Combine(DataDirectory(), "clean-desktop.disabled")))
-                {
-                    if (!cleanDesktop.TryEnable()) WriteLog("Automatic clean mode was not available.");
-                    tray.SetCleanMode(cleanDesktop.Enabled);
-                }
-                OpenDefaultControlCenter();
-            }
-            if (commandLine.Contains("--clean-mode-check", StringComparer.OrdinalIgnoreCase))
-            {
-                cleanDesktop.TryEnable();
-                tray.SetCleanMode(cleanDesktop.Enabled);
-            }
+            tray.SetCleanMode(cleanDesktop.Enabled);
+            if (automaticProfile) OpenDefaultControlCenter();
             if (Environment.GetCommandLineArgs().Contains("--chrome-visual-check", StringComparer.OrdinalIgnoreCase))
             {
                 var capture = Path.Combine(DataDirectory(), "chrome-visual-check");
@@ -162,6 +155,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         tray?.SetCleanMode(cleanDesktop.Enabled);
         if (changed)
         {
+            widget?.Dispose();
+            widget = null;
+            RebuildStatus();
             string preference = Path.Combine(DataDirectory(), "clean-desktop.disabled");
             try
             {
@@ -215,13 +211,13 @@ public partial class App : Microsoft.UI.Xaml.Application
         liveWidgets.Clear();
         if (layout.Status is { } instance)
         {
-            statusWidget = new SystemStatusWidget(systemStatus, instance.Placement, layout.Displays);
+            statusWidget = new SystemStatusWidget(systemStatus, instance.Placement, layout.Displays, cleanDesktop.Enabled);
             statusWidget.Refresh();
         }
         foreach (var entry in layout.Extras)
         {
             var option = LiveWidgetOptions.All.First(x => x.Definition.Key == entry.DefinitionKey);
-            var live = new LiveDesktopWidget(option.Kind, systemStatus, () => mediaState, entry.Placement, layout.Displays);
+            var live = new LiveDesktopWidget(option.Kind, systemStatus, () => mediaState, entry.Placement, layout.Displays, cleanDesktop.Enabled);
             liveWidgets.Add(live);
             live.Refresh();
         }
@@ -450,7 +446,13 @@ public partial class App : Microsoft.UI.Xaml.Application
             cleanDesktop.Refresh();
             taskbar.Refresh();
             tray?.SetTaskbar(taskbar.Enabled, taskbar.OwnsChange);
-            if (wasClean != cleanDesktop.Enabled) tray?.SetCleanMode(cleanDesktop.Enabled);
+            if (wasClean != cleanDesktop.Enabled)
+            {
+                tray?.SetCleanMode(cleanDesktop.Enabled);
+                widget?.Dispose();
+                widget = null;
+                RebuildStatus();
+            }
             foreach (var surface in chrome) surface.Refresh();
             bool desktopVisible = DesktopChrome.IsDesktopForeground();
             foreach (var panel in panels.Values) panel.SetDesktopVisible(desktopVisible);
@@ -488,7 +490,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             foreach (var live in liveWidgets) live.Refresh();
             if (gallery?.EditingClock != true)
             {
-                widget ??= new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
+                widget ??= new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face, cleanDesktop.Enabled);
                 widget.Refresh();
             }
             if (recovering) WriteLog("Desktop clock restored.");
@@ -647,4 +649,5 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private sealed record StartupLayout(WidgetInstance Widget, WidgetInstance? Status, IReadOnlyList<WidgetInstance> Extras, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
 }
+
 

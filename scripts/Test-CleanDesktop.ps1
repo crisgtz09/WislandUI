@@ -10,6 +10,21 @@ public static class CleanDesktopProbe
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint process);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int command);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+    public static int WidgetsAboveIconView(IntPtr icons, int process)
+    {
+        var view = GetParent(icons);
+        var root = GetParent(view);
+        var child = IntPtr.Zero;
+        int count = 0;
+        while ((child = FindWindowEx(root, child, null, null)) != IntPtr.Zero && child != view)
+        {
+            GetWindowThreadProcessId(child, out uint owner);
+            if (owner == (uint)process && IsWindowVisible(child) && (GetWindowLong(child, -20) & 0x80000) != 0) count++;
+        }
+        return count;
+    }
     public static IntPtr Find()
     {
         var shell = GetShellWindow();
@@ -45,6 +60,12 @@ try {
         if ($process.HasExited) { throw 'WislandUI exited before enabling clean mode' }
     }
     if ([CleanDesktopProbe]::IsWindowVisible($icons)) { throw 'Clean mode did not hide the Explorer icon view' }
+    $deadline = [datetime]::UtcNow.AddSeconds(20)
+    while ([CleanDesktopProbe]::WidgetsAboveIconView($icons, $process.Id) -lt 2 -and [datetime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 250
+        if ($process.HasExited) { throw 'WislandUI exited before rendering clean-mode widgets.' }
+    }
+    if ([CleanDesktopProbe]::WidgetsAboveIconView($icons, $process.Id) -lt 2) { throw 'Clean-mode widgets are occluded by the Explorer icon view.' }
     Stop-Process -Id $process.Id -Force
     $process.WaitForExit()
     $deadline = [datetime]::UtcNow.AddSeconds(15)
@@ -59,3 +80,4 @@ try {
         [void][CleanDesktopProbe]::ShowWindowAsync($icons, 8)
     }
 }
+

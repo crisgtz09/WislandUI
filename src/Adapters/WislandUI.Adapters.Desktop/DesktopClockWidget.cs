@@ -22,12 +22,12 @@ public sealed class DesktopClockWidget : IDisposable
     private DateTimeOffset? lastTime;
 
     public DesktopClockWidget(IDesktopInfo desktop, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays,
-        ClockFace face = ClockFace.Digital)
+        ClockFace face = ClockFace.Digital, bool cleanDesktop = false)
     {
         this.desktop = desktop;
         this.face = face;
         var bounds = DesktopSurfaceLayout.ResolveWidget(placement, displays);
-        var layer = ExplorerDesktopLayer.Find();
+        var layer = ExplorerDesktopLayer.Find(cleanDesktop);
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y),
             new Size(bounds.Width, bounds.Height));
         var screen = displays.First(d => d.Bounds.X <= bounds.X && d.Bounds.Y <= bounds.Y &&
@@ -78,3 +78,4 @@ public sealed class DesktopClockWidget : IDisposable
         else _ = wallpaper.ContinueWith(task => task.Result?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
 }
+
