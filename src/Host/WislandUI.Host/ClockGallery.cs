@@ -12,33 +12,66 @@ namespace WislandUI.Host;
 
 internal sealed class ClockGallery : Window
 {
-    private readonly Canvas board = new() { Height = 220 };
-    private readonly Border screen = new() { CornerRadius = new(6), Background = Brush(46, 52, 63) };
-    private readonly Image image = new();
-    private readonly Thumb handle = new() { Opacity = 0 };
-    private readonly NumberBox x = Field("X");
-    private readonly NumberBox y = Field("Y");
-    private readonly NumberBox width = Field("Ancho");
-    private readonly ComboBox monitors = new() { Header = "Pantalla" };
+    private readonly DesktopEditSession session;
+    private DisplayInfo display;
+    private WidgetPlacement placement;
+    private readonly Button fold = new() { Content = "▾ Ocultar" };
+    private bool folded;
+    private double scale = 1;
+
     private readonly TextBlock error = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Dictionary<ClockFace, BitmapImage> previews = [];
     private ClockOption choice;
-    private DisplayInfo Display => (DisplayInfo)((ComboBoxItem)monitors.SelectedItem).Tag;
-    private double factor;
-    private double left;
-    private double top;
-    private bool ready;
-    private double heightRatio;
-
     public ClockGallery(WidgetInstance original, IReadOnlyList<DisplayInfo> displays,
         Func<WidgetInstance, ClockOption, WidgetPlacement, Task> save)
     {
         Title = "Galería de widgets";
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(690, 690));
+        placement = original.Placement;
+        display = WidgetViewport.Find(placement.MonitorId, displays) ?? displays.FirstOrDefault(d => d.IsPrimary) ?? displays.First();
         choice = ClockOptions.For(ClockOptions.FromKey(original.DefinitionKey));
-        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var root = new StackPanel { Padding = new(20), Spacing = 12 };
-        Content = new ScrollViewer { Content = root };
+        var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)AppWindow.Presenter;
+        presenter.SetBorderAndTitleBar(false, false);
+        presenter.IsResizable = false;
+        AppWindow.IsShownInSwitchers = false;
+        SystemBackdrop = new DesktopAcrylicBackdrop();
+        var shelf = new StackPanel { Spacing = 14 };
+        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        var root = new Grid { Padding = new(16), ColumnSpacing = 18 };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+        root.ColumnDefinitions.Add(new ColumnDefinition());
+        Content = new Border { CornerRadius = new(34), Child = root };
+        var sidebar = new StackPanel { Spacing = 8 };
+        sidebar.Children.Add(new TextBlock { Text = "Widgets", FontSize = 20, FontWeight = Microsoft.UI.Text.FontWeights.Bold });
+        var categories = new ListView { SelectionMode = ListViewSelectionMode.Single };
+        categories.Items.Add("Todos");
+        categories.Items.Add("Reloj");
+        categories.SelectedIndex = 0;
+        sidebar.Children.Add(categories);
+        root.Children.Add(sidebar);
+        Grid.SetColumn(shelf, 1);
+        root.Children.Add(shelf);
+        var toolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        foreach (var (label, value) in new[] { ("Pequeño", .8), ("Mediano", 1d), ("Grande", 1.35) })
+        {
+            var size = new Button { Content = label, CornerRadius = new(15) };
+            size.Click += (_, _) => { scale = value; Select(choice); };
+            toolbar.Children.Add(size);
+        }
+        toolbar.Children.Add(fold);
+        fold.Click += (_, _) => SetFolded(!folded);
+        var apply = new Button { Content = "Listo", CornerRadius = new(17) };
+        toolbar.Children.Add(apply);
+        shelf.Children.Add(new ScrollViewer { Content = toolbar, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
+        shelf.Children.Add(new ScrollViewer { Content = options, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
+        shelf.Children.Add(error);
+        session = new DesktopEditSession(display, () => displays, SetFolded, moved =>
+        {
+            display = WidgetViewport.Find(moved.MonitorId, displays) ?? display;
+            placement = moved;
+            ShowWidget();
+        }, Close);
+        Closed += (_, _) => session.Dispose();
+        root.KeyDown += (_, args) => { if (args.Key == Windows.System.VirtualKey.Escape) Close(); };
         foreach (var option in ClockOptions.All)
         {
             var bitmap = new BitmapImage();
@@ -47,58 +80,15 @@ internal sealed class ClockGallery : Window
             card.Children.Add(new Image { Source = bitmap, Width = 145, Height = 75 });
             card.Children.Add(new TextBlock { Text = option.Label, HorizontalAlignment = HorizontalAlignment.Center });
             var button = new Button { Content = card };
-            button.Click += (_, _) =>
-            {
-                choice = option;
-                heightRatio = option.Height / (double)option.Width;
-                width.Minimum = option.Definition.MinimumWidth;
-                width.Value = option.Width;
-                Draw();
-            };
+            button.Click += (_, _) => Select(option);
             options.Children.Add(button);
         }
-        root.Children.Add(options);
-        foreach (var display in displays)
-            monitors.Items.Add(new ComboBoxItem { Content = $"{display.DeviceName} · {display.Bounds.Width} × {display.Bounds.Height}", Tag = display });
-        var initial = WidgetViewport.Find(original.Placement.MonitorId, displays) ?? displays.FirstOrDefault(d => d.IsPrimary) ?? displays.First();
-        monitors.SelectedIndex = displays.ToList().IndexOf(initial);
-        root.Children.Add(monitors);
-        board.Children.Add(screen);
-        board.Children.Add(image);
-        board.Children.Add(handle);
-        root.Children.Add(board);
-        var fields = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var field in new[] { x, y, width }) fields.Children.Add(field);
-        root.Children.Add(fields);
-        root.Children.Add(error);
-        var apply = new Button { Content = "Guardar" };
-        root.Children.Add(apply);
-        width.Minimum = choice.Definition.MinimumWidth;
-        width.Value = original.Placement.Width;
-        heightRatio = original.Placement.Height / (double)original.Placement.Width;
-        x.Value = original.Placement.X;
-        y.Value = original.Placement.Y;
-        ready = true;
-        monitors.SelectionChanged += (_, _) => Draw();
-        foreach (var field in new[] { x, y, width }) field.ValueChanged += (_, _) => Draw();
-        board.SizeChanged += (_, _) => Draw();
-        handle.DragStarted += (_, _) => { left = x.Value; top = y.Value; };
-        handle.DragDelta += (_, args) =>
-        {
-            if (factor <= 0) return;
-            left += args.HorizontalChange / factor;
-            top += args.VerticalChange / factor;
-            x.Value = Snap(left, Display.WorkArea.Width / Display.Scale - WidthDip());
-            y.Value = Snap(top, Display.WorkArea.Height / Display.Scale - HeightDip());
-        };
         apply.Click += async (_, _) =>
         {
             apply.IsEnabled = false;
             try
             {
-                if (!double.IsFinite(x.Value) || !double.IsFinite(y.Value) || !double.IsFinite(width.Value))
-                    throw new InvalidOperationException("Introduce valores numéricos para la posición y el ancho.");
-                await save(original, choice, new WidgetPlacement(Display.Id, (int)x.Value, (int)y.Value, WidthDip(), HeightDip()));
+                await save(original, choice, placement);
                 Close();
             }
             catch (Exception ex) { error.Text = ex.Message; apply.IsEnabled = true; }
@@ -107,6 +97,7 @@ internal sealed class ClockGallery : Window
         {
             try
             {
+                ShowWidget();
                 var now = DateTimeOffset.Now;
                 foreach (var option in ClockOptions.All)
                 {
@@ -123,32 +114,34 @@ internal sealed class ClockGallery : Window
         };
     }
 
-    private void Draw()
+    private void Select(ClockOption option)
     {
-        if (!ready || board.ActualWidth <= 0 || !double.IsFinite(width.Value) ||
-            !double.IsFinite(x.Value) || !double.IsFinite(y.Value)) return;
-        var area = Display.WorkArea;
-        factor = Math.Min(board.ActualWidth * Display.Scale / area.Width, board.Height * Display.Scale / area.Height);
-        screen.Width = area.Width * factor / Display.Scale;
-        screen.Height = area.Height * factor / Display.Scale;
-        var origin = (board.ActualWidth - screen.Width) / 2;
-        Canvas.SetLeft(screen, origin);
-        var resolved = WidgetViewport.Resolve(new WidgetPlacement(Display.Id, (int)x.Value, (int)y.Value, WidthDip(), HeightDip()), [Display]);
-        image.Source = previews[choice.Face];
-        foreach (FrameworkElement element in new FrameworkElement[] { image, handle })
-        {
-            element.Width = resolved.Width * factor / Display.Scale;
-            element.Height = resolved.Height * factor / Display.Scale;
-            Canvas.SetLeft(element, origin + (resolved.X - area.X) * factor / Display.Scale);
-            Canvas.SetTop(element, (resolved.Y - area.Y) * factor / Display.Scale);
-        }
+        choice = option;
+        placement = new WidgetPlacement(display.Id, placement.X, placement.Y, (int)Math.Round(option.Width * scale),
+            (int)Math.Round(option.Height * scale));
+        ShowWidget();
     }
 
-    private int WidthDip() => Math.Max(choice.Definition.MinimumWidth, (int)Math.Round(width.Value));
-    private int HeightDip() => Math.Max(choice.Definition.MinimumHeight, (int)Math.Min(int.MaxValue, Math.Round(WidthDip() * heightRatio)));
-    private static double Snap(double value, double limit)
-        => limit <= 0 || value <= 8 ? 0 : Math.Round(value >= limit - 8 ? limit : value);
-    private static NumberBox Field(string header) => new() { Header = header, Minimum = 0, Maximum = int.MaxValue, Width = 120,
-        SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact };
-    private static SolidColorBrush Brush(byte red, byte green, byte blue) => new(Windows.UI.Color.FromArgb(255, red, green, blue));
+    private void ShowWidget()
+    {
+        PositionGallery();
+        session.Show(WinRT.Interop.WindowNative.GetWindowHandle(this), choice.Face, placement, display);
+    }
+
+    private void SetFolded(bool value)
+    {
+        folded = value;
+        fold.Content = folded ? "▴ Mostrar" : "▾ Ocultar";
+        PositionGallery();
+    }
+
+    private void PositionGallery()
+    {
+        var work = display.WorkArea;
+        int Pixels(int dip) => (int)Math.Round(dip * display.Scale);
+        int width = Math.Min(Pixels(940), Math.Max(work.Width / 2, work.Width - Pixels(80)));
+        int height = Math.Min(work.Height, Pixels(folded ? 75 : 420));
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(work.X + (work.Width - width) / 2,
+            work.Y + Math.Max(0, work.Height - height - Pixels(24)), width, height));
+    }
 }

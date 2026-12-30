@@ -59,6 +59,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             timer.Tick += OnTick;
             timer.Start();
             WriteLog("Desktop clock started.");
+            if (Environment.GetCommandLineArgs().Contains("--gallery", StringComparer.OrdinalIgnoreCase)) OpenGallery();
         }
         catch (Exception exception)
         {
@@ -73,6 +74,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (gallery is null)
         {
             gallery = new ClockGallery(layout.Widget, layout.Displays, SaveEditAsync);
+            widget?.Dispose();
+            widget = null;
             gallery.Closed += (_, _) => gallery = null;
         }
         gallery.Activate();
@@ -127,6 +130,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
+        if (gallery is not null) return;
         try
         {
             if (widget is null || ++topologyTicks >= 5)
