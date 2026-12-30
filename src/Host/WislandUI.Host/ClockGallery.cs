@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -34,10 +35,14 @@ internal sealed class ClockGallery : Window
         presenter.IsResizable = false;
         AppWindow.IsShownInSwitchers = false;
         SystemBackdrop = new DesktopAcrylicBackdrop();
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        uint border = 0xFFFFFFFE, corners = 2;
+        DwmSetWindowAttribute(handle, 34, ref border, sizeof(uint));
+        DwmSetWindowAttribute(handle, 33, ref corners, sizeof(uint));
         var shelf = new StackPanel { Spacing = 14 };
         var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-        var root = new Grid { Padding = new(16), ColumnSpacing = 18 };
-        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+        var root = new Grid { Padding = new(16), ColumnSpacing = 16 };
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(128) });
         root.ColumnDefinitions.Add(new ColumnDefinition());
         Content = new Border { CornerRadius = new(34), Child = root };
         var sidebar = new StackPanel { Spacing = 8 };
@@ -77,9 +82,9 @@ internal sealed class ClockGallery : Window
             var bitmap = new BitmapImage();
             previews.Add(option.Face, bitmap);
             var card = new StackPanel { Spacing = 4 };
-            card.Children.Add(new Image { Source = bitmap, Width = 145, Height = 75 });
+            card.Children.Add(new Image { Source = bitmap, Width = 122, Height = 70 });
             card.Children.Add(new TextBlock { Text = option.Label, HorizontalAlignment = HorizontalAlignment.Center });
-            var button = new Button { Content = card };
+            var button = new Button { Content = card, CornerRadius = new(18), Padding = new(10) };
             button.Click += (_, _) => Select(option);
             options.Children.Add(button);
         }
@@ -137,11 +142,8 @@ internal sealed class ClockGallery : Window
 
     private void PositionGallery()
     {
-        var work = display.WorkArea;
-        int Pixels(int dip) => (int)Math.Round(dip * display.Scale);
-        int width = Math.Min(Pixels(940), Math.Max(work.Width / 2, work.Width - Pixels(80)));
-        int height = Math.Min(work.Height, Pixels(folded ? 75 : 420));
-        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(work.X + (work.Width - width) / 2,
-            work.Y + Math.Max(0, work.Height - height - Pixels(24)), width, height));
+        var bounds = DesktopSurfaceLayout.Gallery(display, folded);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height));
     }
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, uint attribute, ref uint value, int size);
 }

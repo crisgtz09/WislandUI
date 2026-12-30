@@ -26,7 +26,7 @@ public sealed class DesktopClockWidget : IDisposable
     {
         this.desktop = desktop;
         this.face = face;
-        var bounds = WidgetViewport.Resolve(placement, displays);
+        var bounds = DesktopSurfaceLayout.ResolveWidget(placement, displays);
         var layer = ExplorerDesktopLayer.Find();
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y),
             new Size(bounds.Width, bounds.Height));

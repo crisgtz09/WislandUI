@@ -23,7 +23,7 @@ public sealed class SystemStatusWidget : IDisposable
     {
         this.source = source;
         var display = WidgetViewport.Find(placement.MonitorId, displays) ?? displays.FirstOrDefault(d => d.IsPrimary) ?? displays.First();
-        var bounds = WidgetViewport.Resolve(placement, displays);
+        var bounds = DesktopSurfaceLayout.ResolveWidget(placement, displays);
         var layer = ExplorerDesktopLayer.Find();
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y), new Size(bounds.Width, bounds.Height), "WislandUI System Status");
         wallpaper = Task.Run(() => WallpaperFrost.Load(display.Bounds, bounds));

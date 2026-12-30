@@ -56,7 +56,7 @@ public sealed class DesktopChrome : IDisposable
 
     public void Refresh()
     {
-        bool visible = IsDesktopActive();
+        bool visible = IsDesktopForeground();
         if (visible != wasVisible)
         {
             if (visible) { bar.Show(); dock.Show(); }
@@ -260,10 +260,12 @@ public sealed class DesktopChrome : IDisposable
         return (Icon)SystemIcons.Application.Clone();
     }
 
-    private static bool IsDesktopActive()
+    public static bool IsDesktopForeground()
     {
         var window = GetForegroundWindow();
-        if (window == IntPtr.Zero) return false;
+        if (window == IntPtr.Zero) return true;
+        GetWindowThreadProcessId(window, out uint owner);
+        if (owner == (uint)Environment.ProcessId) return true;
         var name = new StringBuilder(128);
         GetClassName(window, name, name.Capacity);
         return name.ToString() is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
@@ -292,6 +294,7 @@ public sealed class DesktopChrome : IDisposable
     private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
 
     private sealed class ChromeWindow : Form
