@@ -100,6 +100,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             tray.EnableStatus(ToggleStatusAsync, MoveStatusAsync);
             UpdateStatusTray();
             RebuildChrome(layout.Displays);
+            layout = layout with { Displays = LayoutDisplays() };
             if (automaticProfile)
             {
                 if (!File.Exists(Path.Combine(DataDirectory(), "clean-desktop.disabled")))
@@ -258,6 +259,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
     }
 
+    private IReadOnlyList<DisplayInfo> LayoutDisplays() => desktop.GetDisplays()
+        .Select(display => chrome.FirstOrDefault(surface => surface.MatchesDisplay(display))?.WithoutOwnReservations(display) ?? display).ToArray();
+
     private void RebuildChrome(IReadOnlyList<DisplayInfo> displays)
     {
         CloseChrome();
@@ -311,7 +315,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         try
         {
-            var displays = desktop.GetDisplays();
+            var displays = LayoutDisplays();
             var display = displays.FirstOrDefault(d => x >= d.Bounds.X && y >= d.Bounds.Y &&
                 x < (long)d.Bounds.X + d.Bounds.Width && y < (long)d.Bounds.Y + d.Bounds.Height)
                 ?? displays.First();
@@ -412,7 +416,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (++topologyTicks >= 5 || (gallery is null && widget is null))
             {
                 topologyTicks = 0;
-                var displays = desktop.GetDisplays();
+                var displays = LayoutDisplays();
                 if (!layout.Displays.SequenceEqual(displays))
                 {
                     gallery?.Close();
@@ -422,7 +426,14 @@ public partial class App : Microsoft.UI.Xaml.Application
                     organizer?.Dispose();
                     organizer = null;
                     layout = layout with { Displays = displays };
-                    RebuildChrome(displays);
+                    if (displays.Count != chrome.Count || displays.Any(display => !chrome.Any(surface => surface.MatchesDisplay(display))))
+                    {
+                        CloseChrome();
+                        displays = desktop.GetDisplays();
+                        RebuildChrome(displays);
+                        displays = LayoutDisplays();
+                        layout = layout with { Displays = displays };
+                    }
                     RebuildStatus();
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
                     UpdateStatusTray();
@@ -459,8 +470,8 @@ public partial class App : Microsoft.UI.Xaml.Application
     private void Stop()
     {
         cleanDesktop.Dispose();
-        taskbar.Dispose();
         CloseChrome();
+        taskbar.Dispose();
         organizer?.Dispose();
         organizer = null;
         ClosePanels();

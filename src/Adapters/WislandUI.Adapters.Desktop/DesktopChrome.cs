@@ -29,8 +29,8 @@ public sealed class DesktopChrome : IDisposable
     private int ticks;
     private bool? barVisible;
     private bool? dockVisible;
-    private long barRevealUntil;
-    private long dockRevealUntil;
+    private readonly AppBarReservation topReservation, bottomReservation;
+    private readonly ContextMenuStrip tasks = new(), trayMenu = new();
     private readonly System.Windows.Forms.Timer visibilityTimer = new() { Interval = 100 };
 
     public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery, Action<int, int> openOrganizer, Action toggleMedia)
@@ -55,9 +55,19 @@ public sealed class DesktopChrome : IDisposable
             Px(24), "WislandUI - Dock", DrawDock, DockClick);
         dock.MouseMove += (_, eventArgs) => SetDockHover(DockIndex(eventArgs.Location));
         dock.MouseLeave += (_, _) => SetDockHover(-1);
-        RefreshRunning();
         bar.SetFrost(display.Bounds);
         dock.SetFrost(display.Bounds);
+        topReservation = new AppBarReservation(bar.Handle, display.Bounds, false, barHeight, rect =>
+        { bar.Bounds = rect; bar.SetFrost(display.Bounds); });
+        bar.Reservation = topReservation;
+        bottomReservation = new AppBarReservation(dock.Handle, display.Bounds, true, dockHeight + 2 * pad, rect =>
+        {
+            int width = Math.Min(rect.Width, Px(24 + apps.Count * 60));
+            dock.Bounds = new Rectangle(rect.X + (rect.Width - width) / 2, rect.Y + Math.Max(0, (rect.Height - dockHeight) / 2), width, Math.Min(rect.Height, dockHeight));
+            dock.SetFrost(display.Bounds);
+        });
+        dock.Reservation = bottomReservation;
+        RefreshRunning();
         visibilityTimer.Tick += (_, _) => RefreshVisibility();
         visibilityTimer.Start();
     }
@@ -78,29 +88,26 @@ public sealed class DesktopChrome : IDisposable
         }
     }
 
+    public bool MatchesDisplay(DisplayInfo current) => display.Id == current.Id && display.Bounds == current.Bounds && display.Dpi == current.Dpi;
+
+    public DisplayInfo WithoutOwnReservations(DisplayInfo current)
+    {
+        var work = current.WorkArea;
+        int top = topReservation.Bounds is { } t && work.Y == t.Bottom ? t.Top : work.Y;
+        int bottom = bottomReservation.Bounds is { } b && work.Y + work.Height == b.Top ? b.Bottom : work.Y + work.Height;
+        return new DisplayInfo(current.Id, current.Bounds, new PixelBounds(work.X, top, work.Width, Math.Max(1, bottom - top)), current.IsPrimary, current.DeviceName, current.Dpi);
+    }
+
     private void RefreshVisibility()
     {
-        var pointer = Cursor.Position;
-        var bounds = display.Bounds;
         var foreground = GetForegroundWindow();
         bool desktopVisible = IsDesktopForeground();
-        bool covers = !desktopVisible && !IsZoomed(foreground) && GetWindowRect(foreground, out var rect) &&
-            rect.Left <= bounds.X + Px(2) && rect.Right >= bounds.X + bounds.Width - Px(2) &&
-            rect.Top <= bounds.Y + Px(2) && rect.Bottom >= bounds.Y + bounds.Height - Px(2);
-        bool maximized = !desktopVisible && IsZoomed(foreground) && GetWindowRect(foreground, out rect) &&
-            rect.Left < bounds.X + bounds.Width && rect.Right > bounds.X &&
-            rect.Top < bounds.Y + bounds.Height && rect.Bottom > bounds.Y;
-        bool within = pointer.X >= bounds.X && pointer.X < bounds.X + bounds.Width &&
-            pointer.Y >= bounds.Y && pointer.Y < bounds.Y + bounds.Height;
-        long now = Environment.TickCount64;
-        if (!covers && within && (pointer.Y < bounds.Y + Px(3) || barVisible == true && bar.Bounds.Contains(pointer)))
-            barRevealUntil = now + 750;
-        if (!covers && within && (pointer.Y >= bounds.Y + bounds.Height - Px(3) || dockVisible == true && dock.Bounds.Contains(pointer)))
-            dockRevealUntil = now + 500;
-        bool barRaised = !covers && !desktopVisible && now < barRevealUntil;
-        bool dockRaised = !covers && !desktopVisible && now < dockRevealUntil;
-        ShowSurface(bar, ref barVisible, !covers && (!maximized || barRaised), barRaised);
-        ShowSurface(dock, ref dockVisible, !covers && (!maximized || dockRaised), dockRaised);
+        bool hasFrame = DwmGetWindowAttribute(foreground, 9, out var rect, Marshal.SizeOf<WindowRect>()) == 0 || GetWindowRect(foreground, out rect);
+        var frame = hasFrame ? Rectangle.FromLTRB(rect.Left, rect.Top, rect.Right, rect.Bottom) : Rectangle.Empty;
+        bool barAvailable = topReservation.Bounds is not null && hasFrame && !frame.IntersectsWith(bar.Bounds);
+        bool dockAvailable = bottomReservation.Bounds is not null && hasFrame && !frame.IntersectsWith(dock.Bounds);
+        ShowSurface(bar, ref barVisible, desktopVisible || barAvailable, topReservation.Bounds is not null && (desktopVisible || barAvailable));
+        ShowSurface(dock, ref dockVisible, desktopVisible || dockAvailable, bottomReservation.Bounds is not null && (desktopVisible || dockAvailable));
     }
 
     private static void ShowSurface(ChromeWindow window, ref bool? shown, bool visible, bool raised)
@@ -139,7 +146,7 @@ public sealed class DesktopChrome : IDisposable
         using var left = new StringFormat { LineAlignment = StringAlignment.Center };
         if (area.Width > Px(420))
         {
-            g.DrawString("WislandUI", font, ink, new RectangleF(Px(16), 0, Px(95), area.Height), left);
+            g.DrawString("Aplicaciones", font, ink, new RectangleF(Px(16), 0, Px(95), area.Height), left);
             g.DrawString("Widgets", detail, ink, new RectangleF(Px(112), 0, Px(82), area.Height), center);
             if (area.Width > Px(650))
                 g.DrawString("Escritorio", detail, ink, new RectangleF(Px(205), 0, Px(100), area.Height), center);
@@ -165,9 +172,15 @@ public sealed class DesktopChrome : IDisposable
         else if (area.Width > Px(760))
             g.DrawString(now.ToString("ddd d MMM"), detail, ink,
                 new RectangleF(area.Width / 2f - Px(80), 0, Px(160), area.Height), center);
-        g.DrawString(status, font, ink, new RectangleF(Math.Max(0, area.Width - Px(290)), 0,
-            Math.Min(area.Width, Px(156)), area.Height), right);
+        g.DrawString(status, font, ink, new RectangleF(Math.Max(0, area.Width - Px(378)), 0,
+            Math.Min(area.Width, Px(130)), area.Height), right);
         using var highlight = new SolidBrush(Color.FromArgb(28, material.Ink));
+        if (area.Width >= Px(650))
+        {
+            using var trayPill = GlassMaterial.Rounded(new RectangleF(area.Width - Px(242), Px(5), Px(108), area.Height - Px(10)), Px(12));
+            g.FillPath(highlight, trayPill);
+            g.DrawString("⌃ Bandeja", detail, ink, new RectangleF(area.Width - Px(242), 0, Px(108), area.Height), center);
+        }
         using var pill = GlassMaterial.Rounded(new RectangleF(area.Width - Px(124), Px(5), Px(114), area.Height - Px(10)), Px(12));
         g.FillPath(highlight, pill);
         g.DrawString("Controles", detail, ink, new RectangleF(area.Width - Px(108), 0, Px(88), area.Height), center);
@@ -204,6 +217,8 @@ public sealed class DesktopChrome : IDisposable
     {
         if (point.X >= bar.ClientSize.Width - Px(130))
             openControls(display.Bounds.X + display.Bounds.Width - 1, display.WorkArea.Y);
+        else if (bar.ClientSize.Width >= Px(650) && point.X >= bar.ClientSize.Width - Px(246)) OpenTray();
+        else if (point.X < Px(112)) OpenTasks(WindowsTaskWindows.List(), new Point(bar.Left + Px(10), bar.Bottom));
         else if (point.X < Px(205)) openGallery();
         else if (bar.ClientSize.Width > Px(650) && point.X < Px(305)) openOrganizer(display.Bounds.X, display.Bounds.Y);
         else if (media?.CanToggle == true && bar.ClientSize.Width > Px(920) &&
@@ -234,7 +249,7 @@ public sealed class DesktopChrome : IDisposable
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.DrawImage(item.Icon, new Rectangle(x, y, size, size));
-            if (item.Window != IntPtr.Zero)
+            if (item.Windows.Count > 0)
             {
                 using var indicator = new SolidBrush(material.Ink);
                 g.FillEllipse(indicator, mid - Px(2), area.Height - Px(8), Px(4), Px(4));
@@ -260,36 +275,58 @@ public sealed class DesktopChrome : IDisposable
 
     private void RefreshRunning()
     {
+        var windows = WindowsTaskWindows.List();
         foreach (var item in apps)
         {
-            item.Window = IntPtr.Zero;
-            if (string.IsNullOrEmpty(item.ProcessName)) continue;
-            try
-            {
-                foreach (var process in Process.GetProcessesByName(item.ProcessName))
-                {
-                    using (process)
-                    {
-                        if (item.Window != IntPtr.Zero) continue;
-                        try
-                        {
-                            var handle = process.MainWindowHandle;
-                            if (handle == IntPtr.Zero || !IsWindowVisible(handle)) continue;
-                            if (item.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
-                            {
-                                var kind = new StringBuilder(128);
-                                GetClassName(handle, kind, kind.Capacity);
-                                if (kind.ToString() != "CabinetWClass") continue;
-                            }
-                            item.Window = handle;
-                        }
-                        catch (InvalidOperationException) { }
-                        catch (System.ComponentModel.Win32Exception) { }
-                    }
-                }
-            }
-            catch (System.ComponentModel.Win32Exception) { }
+            item.Windows.Clear();
+            item.Windows.AddRange(windows.Where(window => string.Equals(window.ProcessName, item.ProcessName, StringComparison.OrdinalIgnoreCase)));
         }
+        foreach (var item in apps.Where(item => !item.Pinned && item.Windows.Count == 0).ToArray()) { apps.Remove(item); item.Icon.Dispose(); }
+        foreach (var group in windows.Where(window => !string.IsNullOrEmpty(window.Path) &&
+            !apps.Any(item => string.Equals(item.ProcessName, window.ProcessName, StringComparison.OrdinalIgnoreCase))).GroupBy(window => window.ProcessName, StringComparer.OrdinalIgnoreCase))
+        {
+            if (apps.Count >= 20) break;
+            var first = group.First();
+            var entry = new DockEntry(first.Path, first.ProcessName, first.ProcessName, ReadIcon(first.Path), false);
+            entry.Windows.AddRange(group);
+            apps.Add(entry);
+        }
+        if (hoverIndex >= apps.Count) SetDockHover(-1);
+        if (bottomReservation.Bounds is { } rect)
+        {
+            int width = Math.Min(rect.Width, Px(24 + apps.Count * 60));
+            if (dock.Width != width)
+            { dock.Bounds = new Rectangle(rect.X + (rect.Width - width) / 2, dock.Top, width, dock.Height); dock.SetFrost(display.Bounds); }
+        }
+        dock.Invalidate();
+    }
+
+    private void OpenTasks(IReadOnlyList<TaskWindow> windows, Point position)
+    {
+        foreach (ToolStripItem item in tasks.Items.Cast<ToolStripItem>().ToArray()) { item.Image?.Dispose(); item.Dispose(); }
+        tasks.Items.Clear();
+        foreach (var window in windows)
+        {
+            var item = new ToolStripMenuItem(window.Title);
+            if (!string.IsNullOrEmpty(window.Path)) { using var image = ReadIcon(window.Path); item.Image = new Bitmap(image, 20, 20); }
+            item.Click += (_, _) => WindowsTaskWindows.Activate(window.Handle);
+            tasks.Items.Add(item);
+        }
+        if (tasks.Items.Count == 0) tasks.Items.Add(new ToolStripMenuItem("No hay ventanas abiertas") { Enabled = false });
+        tasks.Show(position);
+    }
+
+    private void OpenTray()
+    {
+        if (trayMenu.Items.Count == 0)
+        {
+            trayMenu.Items.Add("Bandeja original de Windows", null, (_, _) => WindowsTaskWindows.ShellShortcut(0x42));
+            trayMenu.Items.Add("Red y sonido", null, (_, _) => WindowsTaskWindows.ShellShortcut(0x41));
+            trayMenu.Items.Add("Notificaciones y calendario", null, (_, _) => WindowsTaskWindows.ShellShortcut(0x4E));
+            trayMenu.Items.Add("Bluetooth", null, (_, _) => WindowsTaskWindows.Open("ms-settings:bluetooth"));
+            trayMenu.Items.Add("Batería y energía", null, (_, _) => WindowsTaskWindows.Open("ms-settings:powersleep"));
+        }
+        trayMenu.Show(new Point(Math.Max(bar.Left, bar.Right - Px(242)), bar.Bottom));
     }
 
     private void DockClick(Point point)
@@ -298,14 +335,9 @@ public sealed class DesktopChrome : IDisposable
         if (index < 0) return;
         var item = apps[index];
         RefreshRunning();
-        if (item.Window != IntPtr.Zero && IsWindowVisible(item.Window))
-        {
-            if (IsIconic(item.Window)) ShowWindowAsync(item.Window, 9);
-            if (SetForegroundWindow(item.Window)) return;
-        }
-        try { Process.Start(new ProcessStartInfo(item.Target) { UseShellExecute = true })?.Dispose(); }
-        catch (System.ComponentModel.Win32Exception) { }
-        catch (InvalidOperationException) { }
+        if (item.Windows.Count == 1) WindowsTaskWindows.Activate(item.Windows[0].Handle);
+        else if (item.Windows.Count > 1) OpenTasks(item.Windows, new Point(dock.Left + point.X, dock.Top - Px(140)));
+        else if (item.Pinned) WindowsTaskWindows.Open(item.Target);
     }
 
     private static List<DockEntry> DiscoverApps()
@@ -431,15 +463,19 @@ public sealed class DesktopChrome : IDisposable
     {
         visibilityTimer.Stop();
         visibilityTimer.Dispose();
+        topReservation.Dispose();
+        bottomReservation.Dispose();
+        tasks.Dispose();
+        trayMenu.Dispose();
         bar.Dispose();
         dockTip.Dispose();
         dock.Dispose();
         foreach (var app in apps) app.Icon.Dispose();
     }
 
-    private sealed record DockEntry(string Target, string Label, string? ProcessName, Bitmap Icon)
+    private sealed record DockEntry(string Target, string Label, string? ProcessName, Bitmap Icon, bool Pinned = true)
     {
-        public IntPtr Window { get; set; }
+        public List<TaskWindow> Windows { get; } = [];
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -458,6 +494,7 @@ public sealed class DesktopChrome : IDisposable
     private delegate int GetImageListIcon(IntPtr self, int index, uint flags, out IntPtr icon);
     [DllImport("shell32.dll", EntryPoint = "SHGetImageList")] private static extern int SHGetImageList(int size, ref Guid iid, out IntPtr list);
     [StructLayout(LayoutKind.Sequential)] private struct WindowRect { public int Left, Top, Right, Bottom; }
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, uint attribute, out WindowRect value, int size);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
@@ -473,10 +510,13 @@ public sealed class DesktopChrome : IDisposable
     {
         private readonly Action<Graphics, Rectangle, Bitmap?> paint;
         private Bitmap? frost;
+        private readonly int cornerRadius;
+        internal AppBarReservation? Reservation;
 
         public ChromeWindow(Rectangle bounds, int radius, string title, Action<Graphics, Rectangle, Bitmap?> paint, Action<Point> click)
         {
             this.paint = paint;
+            cornerRadius = radius;
             Text = title;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
@@ -484,12 +524,7 @@ public sealed class DesktopChrome : IDisposable
             ShowInTaskbar = false;
             DoubleBuffered = true;
             Bounds = bounds;
-            if (radius > 0)
-            {
-                using var region = GlassMaterial.Rounded(new RectangleF(0, 0, bounds.Width, bounds.Height),
-                    Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2f));
-                Region = new Region(region);
-            }
+            UpdateRegion();
             MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) click(e.Location); };
         }
 
@@ -504,8 +539,25 @@ public sealed class DesktopChrome : IDisposable
             }
         }
 
+        protected override void OnResize(EventArgs e) { base.OnResize(e); UpdateRegion(); }
+        private void UpdateRegion()
+        {
+            if (cornerRadius <= 0 || Width < 2 || Height < 2) return;
+            using var path = GlassMaterial.Rounded(new RectangleF(0, 0, Width, Height), Math.Min(cornerRadius, Math.Min(Width, Height) / 2f));
+            var old = Region; Region = new Region(path); old?.Dispose();
+        }
+        protected override void WndProc(ref Message message)
+        {
+            if (Reservation is { } reservation && !IsDisposed)
+            {
+                if (message.Msg == AppBarReservation.Callback && message.WParam.ToInt32() == 1) BeginInvoke(new Action(reservation.Reposition));
+                else if (message.Msg == AppBarReservation.Restart) BeginInvoke(new Action(reservation.Reconnect));
+            }
+            base.WndProc(ref message);
+        }
         public void SetFrost(PixelBounds screen)
         {
+            frost?.Dispose();
             frost = WallpaperFrost.Load(screen, new PixelBounds(Left, Top, Width, Height));
         }
 
