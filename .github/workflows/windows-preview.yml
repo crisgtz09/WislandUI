@@ -33,6 +33,12 @@ jobs:
       - name: Verify desktop integration
         shell: pwsh
         run: ./scripts/Test-DesktopPreview.ps1 -Directory artifacts/wislandui-win-x64
+      - name: Remove and restore a control across restarts
+        shell: pwsh
+        run: ./scripts/Test-ControlLayout.ps1 -Directory artifacts/wislandui-win-x64
+      - name: Open the gallery and save its layout
+        shell: pwsh
+        run: ./scripts/Test-WidgetGallery.ps1 -Directory artifacts/wislandui-win-x64
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-preview-screenshot

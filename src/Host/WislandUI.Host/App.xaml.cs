@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using WislandUI.Adapters.Sqlite.ControlCenter;
 using Microsoft.UI.Xaml;
 using WislandUI.Adapters.Desktop;
 using WislandUI.Adapters.Memory.Widgets;
@@ -16,9 +17,13 @@ public partial class App : Microsoft.UI.Xaml.Application
     private DesktopClockWidget? widget;
     private IDesktopInfo desktop = null!;
     private StartupLayout layout = null!;
+    private readonly Dictionary<string, ControlCenterPanel> panels = [];
+    private SqliteControlLayouts? controlLayouts;
     private int topologyTicks;
     private bool recovering;
-    private ClockFace face;
+    private ClockFace Face => ClockOptions.FromKey(layout.Widget.DefinitionKey);
+    private Window? lifetimeWindow;
+    private ClockGallery? gallery;
     private DesktopTray? tray;
     private DispatcherQueueTimer? timer;
     private Mutex? instance;
@@ -42,27 +47,27 @@ public partial class App : Microsoft.UI.Xaml.Application
                 return;
             }
 
+            lifetimeWindow = new Window();
             desktop = new DesktopInfoService(
                 new SystemClock(TimeProvider.System),
                 new WindowsBatteryStatusReader(),
                 new WindowsDisplayTopology());
 
             layout = await Task.Run(() => LoadLayoutAsync(desktop));
-            widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays);
+            widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
             widget.Refresh();
-            tray = new DesktopTray(Stop, selected =>
-            {
-                if (selected == face) return;
-                face = selected;
-                widget?.Dispose();
-                widget = null;
-            }, MoveClockAsync);
+            tray = new DesktopTray(Stop, OpenGallery, SelectFaceAsync, MoveClockAsync);
+            tray.SetFace(Face);
             tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
+            tray.EnableControlCenter(OpenControlCenter);
             timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += OnTick;
             timer.Start();
             WriteLog("Desktop clock started.");
+            if (Environment.GetCommandLineArgs().Contains("--control-center", StringComparer.OrdinalIgnoreCase))
+                OpenControlCenter(layout.Displays[0].WorkArea.X, layout.Displays[0].WorkArea.Y);
+            if (Environment.GetCommandLineArgs().Contains("--gallery", StringComparer.OrdinalIgnoreCase)) OpenGallery();
         }
         catch (Exception exception)
         {
@@ -70,6 +75,71 @@ public partial class App : Microsoft.UI.Xaml.Application
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
         }
+    }
+
+    private void OpenControlCenter(int x, int y)
+    {
+        try
+        {
+            var displays = desktop.GetDisplays();
+            var display = displays.FirstOrDefault(d => x >= d.Bounds.X && y >= d.Bounds.Y &&
+                x < (long)d.Bounds.X + d.Bounds.Width && y < (long)d.Bounds.Y + d.Bounds.Height)
+                ?? displays.First();
+            if (!panels.TryGetValue(display.Id, out var panel) || panel.Closed)
+            {
+                controlLayouts ??= new SqliteControlLayouts(Path.Combine(DataDirectory(), "layout.sqlite3"));
+                panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop);
+            }
+            panel.Open();
+        }
+        catch (Exception exception)
+        {
+            WriteLog(exception.ToString());
+            DesktopTray.ShowStartupError("No se pudo abrir el centro de control.");
+        }
+    }
+
+    private void ClosePanels()
+    {
+        foreach (var panel in panels.Values) panel.Dispose();
+        panels.Clear();
+    }
+
+    private void OpenGallery()
+    {
+        if (gallery is null)
+        {
+            gallery = new ClockGallery(layout.Widget, layout.Displays, SaveEditAsync);
+            widget?.Dispose();
+            widget = null;
+            gallery.Closed += (_, _) => gallery = null;
+        }
+        gallery.Activate();
+    }
+
+    private async Task SelectFaceAsync(ClockFace selected)
+    {
+        if (Face == selected) return;
+        var current = layout.Widget;
+        var previous = current.Placement;
+        var option = ClockOptions.For(selected);
+        var placement = new WidgetPlacement(previous.MonitorId,
+            Math.Max(0, previous.X + previous.Width - option.Width), previous.Y, option.Width, option.Height);
+        try { await SaveEditAsync(current, option, placement); }
+        catch (Exception exception) { WriteLog(exception.ToString()); DesktopTray.ShowStartupError(exception.Message); }
+    }
+
+    private async Task SaveEditAsync(WidgetInstance expected, ClockOption option, WidgetPlacement placement)
+    {
+        if (WidgetViewport.Find(placement.MonitorId, desktop.GetDisplays()) is null)
+            throw new InvalidOperationException("La pantalla seleccionada se desconectó.");
+        var store = layout.Store;
+        var updated = await Task.Run(async () => await store.EditAsync(expected, option.Definition.Key, placement));
+        if (updated is null) throw new InvalidOperationException("El reloj cambió. Vuelve a abrir la galería.");
+        layout = layout with { Widget = updated };
+        tray?.SetFace(Face);
+        widget?.Dispose();
+        widget = null;
     }
 
     private async Task MoveClockAsync(DisplayInfo destination)
@@ -96,6 +166,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
+        if (gallery is not null) return;
         try
         {
             if (widget is null || ++topologyTicks >= 5)
@@ -106,9 +177,10 @@ public partial class App : Microsoft.UI.Xaml.Application
                 {
                     widget?.Dispose();
                     widget = null;
+                    if (!layout.Displays.SequenceEqual(displays)) ClosePanels();
                     layout = layout with { Displays = displays };
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
-                    widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, face);
+                    widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, Face);
                 }
             }
 
@@ -132,9 +204,11 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void Stop()
     {
+        ClosePanels();
         timer?.Stop();
         if (timer is not null) timer.Tick -= OnTick;
         timer = null;
+        gallery?.Close();
         tray?.Dispose();
         tray = null;
         widget?.Dispose();
@@ -143,6 +217,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         ownsInstance = false;
         instance?.Dispose();
         instance = null;
+        lifetimeWindow?.Close();
+        lifetimeWindow = null;
         Exit();
     }
 
@@ -156,11 +232,11 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         string directory = DataDirectory();
-        var catalog = new InMemoryWidgetCatalog([new WidgetDefinition("clock", 220, 100)]);
+        var catalog = new InMemoryWidgetCatalog(ClockOptions.All.Select(option => option.Definition));
         IWidgetLayout layout = new WidgetLayoutService(catalog, new SqliteWidgetLayoutStore(Path.Combine(directory, "layout.sqlite3")));
 
         var widgets = await layout.ListAsync();
-        var widget = widgets.FirstOrDefault(instance => instance.DefinitionKey == "clock");
+        var widget = widgets.FirstOrDefault(instance => ClockOptions.All.Any(option => option.Definition.Key == instance.DefinitionKey));
         if (widget is null)
         {
             widget = await layout.AddAsync("clock", DesktopClockWidget.DefaultPlacement(primary));
