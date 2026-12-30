@@ -6,7 +6,7 @@ internal sealed class GlassButton : Button
 {
     private bool hovered;
     private bool pressed;
-    internal bool RemoveBadge { get; set; }
+    internal bool RemoveBadge;
 
     public GlassButton()
     {
