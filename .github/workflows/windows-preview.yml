@@ -40,6 +40,12 @@ jobs:
         run: ./scripts/Test-WidgetGallery.ps1 -Directory artifacts/wislandui-win-x64
       - uses: actions/upload-artifact@v7
         with:
+          name: desktop-chrome-visuals
+          path: chrome-preview/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
           name: desktop-preview-screenshot
           path: desktop-preview.png
           if-no-files-found: ignore

@@ -15,6 +15,7 @@ namespace WislandUI.Host;
 public partial class App : Microsoft.UI.Xaml.Application
 {
     private DesktopClockWidget? widget;
+    private readonly List<DesktopChrome> chrome = [];
     private IDesktopInfo desktop = null!;
     private StartupLayout layout = null!;
     private readonly Dictionary<string, ControlCenterPanel> panels = [];
@@ -60,6 +61,9 @@ public partial class App : Microsoft.UI.Xaml.Application
             tray.SetFace(Face);
             tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
             tray.EnableControlCenter(OpenControlCenter);
+            RebuildChrome(layout.Displays);
+            if (Environment.GetCommandLineArgs().Contains("--chrome-visual-check", StringComparer.OrdinalIgnoreCase))
+                chrome.First().Capture(Path.Combine(DataDirectory(), "chrome-visual-check"));
             timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += OnTick;
@@ -75,6 +79,20 @@ public partial class App : Microsoft.UI.Xaml.Application
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
         }
+    }
+
+    private void RebuildChrome(IReadOnlyList<DisplayInfo> displays)
+    {
+        CloseChrome();
+        foreach (var display in displays.OrderByDescending(item => item.IsPrimary))
+            chrome.Add(new DesktopChrome(display, desktop, OpenControlCenter, OpenGallery));
+        foreach (var surface in chrome) surface.Refresh();
+    }
+
+    private void CloseChrome()
+    {
+        foreach (var surface in chrome) surface.Dispose();
+        chrome.Clear();
     }
 
     private void OpenControlCenter(int x, int y)
@@ -166,9 +184,10 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OnTick(DispatcherQueueTimer sender, object args)
     {
-        if (gallery is not null) return;
         try
         {
+            foreach (var surface in chrome) surface.Refresh();
+            if (gallery is not null) return;
             if (widget is null || ++topologyTicks >= 5)
             {
                 topologyTicks = 0;
@@ -177,7 +196,11 @@ public partial class App : Microsoft.UI.Xaml.Application
                 {
                     widget?.Dispose();
                     widget = null;
-                    if (!layout.Displays.SequenceEqual(displays)) ClosePanels();
+                    if (!layout.Displays.SequenceEqual(displays))
+                    {
+                        ClosePanels();
+                        RebuildChrome(displays);
+                    }
                     layout = layout with { Displays = displays };
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
                     widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, Face);
@@ -204,6 +227,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void Stop()
     {
+        CloseChrome();
         ClosePanels();
         timer?.Stop();
         if (timer is not null) timer.Tick -= OnTick;

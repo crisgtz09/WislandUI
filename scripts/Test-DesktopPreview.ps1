@@ -17,6 +17,11 @@ public static class DesktopPreviewProbe
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int count);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    public static bool IsToolWindow(IntPtr window)
+    {
+        int style = GetWindowLong(window, -20);
+        return (style & 0x08000080) == 0x08000080 && (style & 0x00040000) == 0;
+    }
     public static string ForegroundClass() { return ClassName(GetForegroundWindow()); }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     public static string ClassName(IntPtr window)
@@ -59,7 +64,12 @@ public static class DesktopPreviewProbe
 '@
 
 $folder = (Resolve-Path $Directory).Path
-$process = Start-Process -FilePath (Join-Path $folder WislandUI.exe) -WorkingDirectory $folder -PassThru
+$preview = Join-Path $env:LOCALAPPDATA 'WislandUI\chrome-visual-check'
+foreach ($name in @('top-bar.png', 'dock.png')) {
+    $old = Join-Path $preview $name
+    if (Test-Path $old) { Remove-Item -LiteralPath $old }
+}
+$process = Start-Process -FilePath (Join-Path $folder WislandUI.exe) -WorkingDirectory $folder -ArgumentList '--chrome-visual-check' -PassThru
 try {
     $deadline = (Get-Date).AddSeconds(45)
     do {
@@ -74,9 +84,15 @@ try {
     if ($process.HasExited -or [DesktopPreviewProbe]::Find($process.Id) -eq [IntPtr]::Zero) {
         throw 'Desktop widget did not remain attached'
     }
-    if ($process.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Preview exposes a top-level application window' }
+    if ($process.MainWindowHandle -ne [IntPtr]::Zero -and -not [DesktopPreviewProbe]::IsToolWindow($process.MainWindowHandle)) { throw 'Preview exposes a taskbar application window' }
+    $output = New-Item -ItemType Directory -Force 'chrome-preview'
+    foreach ($name in @('top-bar.png', 'dock.png')) {
+        $file = Join-Path $preview $name
+        if (-not (Test-Path $file)) { throw "Desktop chrome render missing: $name" }
+        Copy-Item -LiteralPath $file -Destination $output.FullName
+    }
     $rect = [DesktopPreviewProbe]::Bounds($window)
-    Write-Host "Desktop widget attached: $($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top), no top-level window"
+    Write-Host "Desktop widget attached: $($rect.Right - $rect.Left)x$($rect.Bottom - $rect.Top), no taskbar application window"
     $desktopShell = $null
     try {
         $desktopShell = New-Object -ComObject Shell.Application

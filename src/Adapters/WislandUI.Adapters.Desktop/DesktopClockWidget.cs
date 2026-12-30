@@ -37,8 +37,7 @@ public sealed class DesktopClockWidget : IDisposable
 
     public static WidgetPlacement DefaultPlacement(DisplayInfo display)
     {
-        int available = (int)Math.Floor(display.WorkArea.Width / display.Scale);
-        return new WidgetPlacement(display.Id, Math.Max(0, available - DefaultWidth - 24), 24, DefaultWidth, DefaultHeight);
+        return new WidgetPlacement(display.Id, 24, 68, DefaultWidth, DefaultHeight);
     }
 
     public void Refresh()
