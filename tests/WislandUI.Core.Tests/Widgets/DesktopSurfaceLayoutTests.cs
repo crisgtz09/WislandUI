@@ -13,7 +13,7 @@ public sealed class DesktopSurfaceLayoutTests
         Assert.Equal(64, clock.Y);
         var gallery = DesktopSurfaceLayout.Gallery(display, false);
         Assert.Equal(950, gallery.Y + gallery.Height);
-        Assert.Equal(226, gallery.Height);
+        Assert.Equal(350, gallery.Height);
     }
 
     [Fact]

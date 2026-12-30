@@ -19,6 +19,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private readonly ICleanDesktopSession cleanDesktop = new CleanDesktopSession();
     private readonly TaskbarAutoHideSession taskbar = new();
     private SystemStatusWidget? statusWidget;
+    private readonly List<LiveDesktopWidget> liveWidgets = [];
     private ISystemStatus systemStatus = null!;
     private readonly IMediaSessionControl media = new WindowsMediaSessionControl();
     private MediaSessionState? mediaState;
@@ -207,9 +208,41 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         statusWidget?.Dispose();
         statusWidget = null;
-        if (layout.Status is not { } instance) return;
-        statusWidget = new SystemStatusWidget(systemStatus, instance.Placement, layout.Displays);
-        statusWidget.Refresh();
+        foreach (var live in liveWidgets) live.Dispose();
+        liveWidgets.Clear();
+        if (layout.Status is { } instance)
+        {
+            statusWidget = new SystemStatusWidget(systemStatus, instance.Placement, layout.Displays);
+            statusWidget.Refresh();
+        }
+        foreach (var entry in layout.Extras)
+        {
+            var option = LiveWidgetOptions.All.First(x => x.Definition.Key == entry.DefinitionKey);
+            var live = new LiveDesktopWidget(option.Kind, systemStatus, () => mediaState, entry.Placement, layout.Displays);
+            liveWidgets.Add(live);
+            live.Refresh();
+        }
+    }
+
+    private async Task<bool> ToggleLiveWidgetAsync(LiveWidgetOption option)
+    {
+        var existing = layout.Extras.FirstOrDefault(item => item.DefinitionKey == option.Definition.Key);
+        if (existing is not null)
+        {
+            if (!await Task.Run(async () => await layout.Store.RemoveAsync(existing.Id))) throw new InvalidOperationException("No se pudo quitar el widget.");
+            layout = layout with { Extras = layout.Extras.Where(item => item.Id != existing.Id).ToArray() };
+        }
+        else
+        {
+            var monitor = WidgetViewport.Find(layout.Widget.Placement.MonitorId, layout.Displays) ?? layout.Displays.First();
+            var occupied = layout.Extras.Select(item => item.Placement).Append(layout.Widget.Placement).ToList();
+            if (layout.Status is { } status) occupied.Add(status.Placement);
+            var placement = WidgetStack.Next(monitor, occupied, option.Width, option.Height);
+            var added = await Task.Run(async () => await layout.Store.AddAsync(option.Definition.Key, placement));
+            layout = layout with { Extras = layout.Extras.Append(added).ToArray() };
+        }
+        RebuildStatus();
+        return existing is null;
     }
 
     private void UpdateStatusTray() => tray?.SetStatus(layout.Status?.Placement.MonitorId, layout.Displays);
@@ -303,7 +336,8 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         var display = layout.Displays.FirstOrDefault(d => x >= d.Bounds.X && y >= d.Bounds.Y &&
             x < (long)d.Bounds.X + d.Bounds.Width && y < (long)d.Bounds.Y + d.Bounds.Height) ?? layout.Displays.First();
-        organizer?.Dispose();
+        gallery?.Close();
+        if (organizer is { IsDisposed: false }) { organizer.Dispose(); organizer = null; return; }
         organizer = new DesktopOrganizer(display, new DesktopOrganizationService(new WindowsDesktopItemReader()));
         organizer.Show();
         organizer.Activate();
@@ -343,11 +377,12 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void OpenGallery()
     {
+        organizer?.Dispose();
+        organizer = null;
         if (gallery is null)
         {
-            gallery = new ClockGallery(layout.Widget, layout.Displays, SaveEditAsync);
-            widget?.Dispose();
-            widget = null;
+            gallery = new ClockGallery(layout.Widget, layout.Displays, SaveEditAsync, layout.Extras.Select(item => item.DefinitionKey).ToArray(),
+                ToggleLiveWidgetAsync, () => { widget?.Dispose(); widget = null; }, systemStatus, () => mediaState);
             gallery.Closed += (_, _) => gallery = null;
         }
         gallery.Activate();
@@ -443,7 +478,8 @@ public partial class App : Microsoft.UI.Xaml.Application
 
             if (layout.Status is not null && statusWidget is null) RebuildStatus();
             statusWidget?.Refresh();
-            if (gallery is null)
+            foreach (var live in liveWidgets) live.Refresh();
+            if (gallery?.EditingClock != true)
             {
                 widget ??= new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
                 widget.Refresh();
@@ -483,6 +519,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         tray = null;
         statusWidget?.Dispose();
         statusWidget = null;
+        foreach (var live in liveWidgets) live.Dispose();
+        liveWidgets.Clear();
         widget?.Dispose();
         widget = null;
         if (ownsInstance) instance?.ReleaseMutex();
@@ -504,7 +542,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         string directory = DataDirectory();
-        var catalog = new InMemoryWidgetCatalog(ClockOptions.All.Select(option => option.Definition).Append(new WidgetDefinition("system.status", 220, 100)));
+        var catalog = new InMemoryWidgetCatalog(ClockOptions.All.Select(option => option.Definition).Concat(LiveWidgetOptions.All.Select(option => option.Definition)).Append(new WidgetDefinition("system.status", 220, 100)));
         IWidgetLayout layout = new WidgetLayoutService(catalog, new SqliteWidgetLayoutStore(Path.Combine(directory, "layout.sqlite3")));
 
         var widgets = await layout.ListAsync();
@@ -554,7 +592,22 @@ public partial class App : Microsoft.UI.Xaml.Application
             Directory.CreateDirectory(directory);
             File.WriteAllText(initialized, "1");
         }
-        return new StartupLayout(widget, status, displays, layout);
+        var extras = widgets.Where(instance => LiveWidgetOptions.All.Any(option => option.Definition.Key == instance.DefinitionKey)).ToList();
+        string liveProfile = Path.Combine(directory, "widgets-v4.initialized");
+        if (!File.Exists(liveProfile))
+        {
+            var occupied = extras.Select(item => item.Placement).Append(widget.Placement).ToList();
+            if (status is not null) occupied.Add(status.Placement);
+            foreach (var option in LiveWidgetOptions.All.Where(option => option.Kind is LiveWidgetKind.Calendar or LiveWidgetKind.Media))
+            {
+                if (extras.Any(item => item.DefinitionKey == option.Definition.Key)) continue;
+                var added = await layout.AddAsync(option.Definition.Key, WidgetStack.Next(primary, occupied, option.Width, option.Height));
+                extras.Add(added); occupied.Add(added.Placement);
+            }
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(liveProfile, "1");
+        }
+        return new StartupLayout(widget, status, extras, displays, layout);
     }
 
     private static string DataDirectory()
@@ -579,6 +632,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (UnauthorizedAccessException) { }
     }
 
-    private sealed record StartupLayout(WidgetInstance Widget, WidgetInstance? Status, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
+    private sealed record StartupLayout(WidgetInstance Widget, WidgetInstance? Status, IReadOnlyList<WidgetInstance> Extras, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
 }
 

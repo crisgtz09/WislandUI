@@ -30,8 +30,8 @@ public static class DesktopSurfaceLayout
     public static PixelBounds Gallery(DisplayInfo display, bool folded)
     {
         var content = ContentArea(display);
-        int width = Math.Min(content.Width, Math.Max(1, (int)Math.Round(820 * display.Scale)));
-        int height = Math.Min(content.Height, Math.Max(1, (int)Math.Round((folded ? 76 : 226) * display.Scale)));
+        int width = Math.Min(content.Width, Math.Max(1, (int)Math.Round(920 * display.Scale)));
+        int height = Math.Min(content.Height, Math.Max(1, (int)Math.Round((folded ? 76 : 350) * display.Scale)));
         return new PixelBounds(content.X + (content.Width - width) / 2, content.Y + content.Height - height, width, height);
     }
 }
