@@ -16,6 +16,9 @@ public sealed class DesktopChrome : IDisposable
     private readonly ChromeWindow dock;
     private readonly IDesktopInfo desktop;
     private readonly List<DockEntry> apps;
+    private readonly ToolTip dockTip = new() { InitialDelay = 450, ReshowDelay = 100, AutoPopDelay = 3000 };
+    private int hoverIndex = -1;
+    private int runningTicks;
     private readonly DisplayInfo display;
     private readonly Action<int, int> openControls;
     private readonly Action openGallery;
@@ -42,10 +45,13 @@ public sealed class DesktopChrome : IDisposable
         bar = new ChromeWindow(new Rectangle(work.X + pad, work.Y + pad, barWidth, barHeight),
             Px(17), "WislandUI - Barra superior", DrawBar, BarClick);
         int dockWidth = Math.Min(barWidth, Px(24 + apps.Count * 60));
-        int dockHeight = Px(68);
+        int dockHeight = Px(70);
         dock = new ChromeWindow(new Rectangle(work.X + (work.Width - dockWidth) / 2,
             work.Y + Math.Max(0, work.Height - dockHeight - pad), dockWidth, dockHeight),
             Px(24), "WislandUI - Dock", DrawDock, DockClick);
+        dock.MouseMove += (_, eventArgs) => SetDockHover(DockIndex(eventArgs.Location));
+        dock.MouseLeave += (_, _) => SetDockHover(-1);
+        RefreshRunning();
         bar.SetFrost(display.Bounds);
         dock.SetFrost(display.Bounds);
     }
@@ -63,6 +69,7 @@ public sealed class DesktopChrome : IDisposable
             else { bar.Hide(); dock.Hide(); }
             wasVisible = visible;
         }
+        if (visible && ++runningTicks >= 5) { runningTicks = 0; RefreshRunning(); }
         if (visible && ++ticks >= 2)
         {
             ticks = 0;
@@ -177,20 +184,89 @@ public sealed class DesktopChrome : IDisposable
         {
             var item = apps[i];
             float mid = Px(8) + slot * (i + .5f);
-            int size = Math.Max(1, Math.Min(Px(44), (int)slot - Px(6)));
+            bool hovered = i == hoverIndex;
+            int size = Math.Max(1, Math.Min(Px(hovered ? 50 : 44), (int)slot - Px(6)));
             int x = (int)(mid - size / 2f);
-            int y = (area.Height - size) / 2;
+            int y = Math.Max(1, (area.Height - size) / 2 - Px(3));
+            if (hovered)
+            {
+                using var glow = new SolidBrush(Color.FromArgb(25, material.Ink));
+                float width = Math.Max(2, slot - Px(4));
+                using var tile = GlassMaterial.Rounded(new RectangleF(mid - width / 2, Px(4), width, area.Height - Px(8)),
+                    Math.Min(Px(14), width / 2));
+                g.FillPath(glow, tile);
+            }
             g.DrawIcon(item.Icon, new Rectangle(x, y, size, size));
+            if (item.Window != IntPtr.Zero)
+            {
+                using var indicator = new SolidBrush(material.Ink);
+                g.FillEllipse(indicator, mid - Px(2), area.Height - Px(8), Px(4), Px(4));
+            }
+        }
+    }
+
+    private int DockIndex(Point point)
+    {
+        float slot = (dock.ClientSize.Width - Px(16)) / (float)apps.Count;
+        if (slot <= 0) return -1;
+        int index = (int)Math.Floor((point.X - Px(8)) / slot);
+        return index >= 0 && index < apps.Count ? index : -1;
+    }
+
+    private void SetDockHover(int index)
+    {
+        if (hoverIndex == index) return;
+        hoverIndex = index;
+        dockTip.SetToolTip(dock, index >= 0 ? apps[index].Label : "");
+        dock.Invalidate();
+    }
+
+    private void RefreshRunning()
+    {
+        foreach (var item in apps)
+        {
+            item.Window = IntPtr.Zero;
+            if (string.IsNullOrEmpty(item.ProcessName)) continue;
+            try
+            {
+                foreach (var process in Process.GetProcessesByName(item.ProcessName))
+                {
+                    using (process)
+                    {
+                        if (item.Window != IntPtr.Zero) continue;
+                        try
+                        {
+                            var handle = process.MainWindowHandle;
+                            if (handle == IntPtr.Zero || !IsWindowVisible(handle)) continue;
+                            if (item.ProcessName.Equals("explorer", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var kind = new StringBuilder(128);
+                                GetClassName(handle, kind, kind.Capacity);
+                                if (kind.ToString() != "CabinetWClass") continue;
+                            }
+                            item.Window = handle;
+                        }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
+                    }
+                }
+            }
+            catch (System.ComponentModel.Win32Exception) { }
         }
     }
 
     private void DockClick(Point point)
     {
-        float slot = (dock.ClientSize.Width - Px(16)) / (float)apps.Count;
-        if (slot <= 0) return;
-        int index = (int)Math.Floor((point.X - Px(8)) / slot);
-        if (index < 0 || index >= apps.Count) return;
-        try { Process.Start(new ProcessStartInfo(apps[index].Target) { UseShellExecute = true })?.Dispose(); }
+        int index = DockIndex(point);
+        if (index < 0) return;
+        var item = apps[index];
+        RefreshRunning();
+        if (item.Window != IntPtr.Zero && IsWindowVisible(item.Window))
+        {
+            if (IsIconic(item.Window)) ShowWindowAsync(item.Window, 9);
+            if (SetForegroundWindow(item.Window)) return;
+        }
+        try { Process.Start(new ProcessStartInfo(item.Target) { UseShellExecute = true })?.Dispose(); }
         catch (System.ComponentModel.Win32Exception) { }
         catch (InvalidOperationException) { }
     }
@@ -199,30 +275,49 @@ public sealed class DesktopChrome : IDisposable
     {
         var entries = new List<DockEntry>();
         var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        entries.Add(new DockEntry(explorer, ReadIcon(explorer)));
-        var taskManager = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe");
-        if (File.Exists(taskManager)) entries.Add(new DockEntry(taskManager, ReadIcon(taskManager)));
-        string[] preferred = ["Microsoft Edge", "Google Chrome", "Firefox", "Windows Terminal", "Visual Studio Code", "Calculadora", "Calculator", "Bloc de notas", "Notepad"];
-        var shortcuts = new List<string>();
-        foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms })
-        {
-            string root = Environment.GetFolderPath(folder);
-            if (!Directory.Exists(root)) continue;
-            try { shortcuts.AddRange(Directory.EnumerateFiles(root, "*.lnk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
+        entries.Add(new DockEntry(explorer, "Archivos", "explorer", ReadIcon(explorer)));
+        string pinned = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Microsoft", "Internet Explorer", "Quick Launch", "User Pinned", "TaskBar");
+        foreach (string shortcut in ReadShortcuts(pinned, false)) AddShortcut(shortcut);
+        string[] preferred = ["Microsoft Edge", "Google Chrome", "Firefox", "Brave", "Brave Browser", "Windows Terminal",
+            "Visual Studio Code", "AnyDesk", "RustDesk", "WinSCP", "Telegram Desktop", "WhatsApp", "Spotify",
+            "PowerShell", "Windows PowerShell", "Calculadora", "Calculator", "Bloc de notas", "Notepad"];
+        var shortcuts = ReadShortcuts(Environment.GetFolderPath(Environment.SpecialFolder.Programs), true)
+            .Concat(ReadShortcuts(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), true)).ToArray();
         foreach (string name in preferred)
         {
             var match = shortcuts.FirstOrDefault(path => Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (match is not null && !entries.Any(entry => entry.Target == match))
-                entries.Add(new DockEntry(match, ReadApplicationIcon(match)));
-            if (entries.Count == 7) break;
+            if (match is not null) AddShortcut(match);
         }
+        var taskManager = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe");
+        if (entries.Count < 12 && File.Exists(taskManager) && !entries.Any(item => item.ProcessName == "Taskmgr"))
+            entries.Add(new DockEntry(taskManager, "Procesos", "Taskmgr", ReadIcon(taskManager)));
         return entries;
+
+        void AddShortcut(string shortcut)
+        {
+            if (entries.Count >= 12 || entries.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.Target, shortcut))) return;
+            string? target = ResolveShortcutTarget(shortcut);
+            string? processName = target is not null && Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+                ? Path.GetFileNameWithoutExtension(target) : null;
+            if (processName is not null && entries.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.ProcessName, processName))) return;
+            entries.Add(new DockEntry(shortcut, Path.GetFileNameWithoutExtension(shortcut), processName, ReadIcon(target ?? shortcut)));
+        }
     }
 
-    private static Icon ReadApplicationIcon(string shortcut)
+    private static string[] ReadShortcuts(string root, bool recursive)
+    {
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return [];
+        try
+        {
+            return Directory.EnumerateFiles(root, "*.lnk", new EnumerationOptions { RecurseSubdirectories = recursive,
+                IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint }).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+        catch (IOException) { return []; }
+        catch (UnauthorizedAccessException) { return []; }
+    }
+
+    private static string? ResolveShortcutTarget(string shortcut)
     {
         object? shell = null;
         object? link = null;
@@ -236,7 +331,7 @@ public sealed class DesktopChrome : IDisposable
                 {
                     link = ((dynamic)shell).CreateShortcut(shortcut);
                     string target = ((dynamic)link!).TargetPath;
-                    if (File.Exists(target)) return ReadIcon(target);
+                    if (File.Exists(target)) return target;
                 }
             }
         }
@@ -246,7 +341,7 @@ public sealed class DesktopChrome : IDisposable
             if (link is not null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
             if (shell is not null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
         }
-        return ReadIcon(shortcut);
+        return null;
     }
 
     internal static Icon ReadIcon(string path)
@@ -274,11 +369,15 @@ public sealed class DesktopChrome : IDisposable
     public void Dispose()
     {
         bar.Dispose();
+        dockTip.Dispose();
         dock.Dispose();
         foreach (var app in apps) app.Icon.Dispose();
     }
 
-    private sealed record DockEntry(string Target, Icon Icon);
+    private sealed record DockEntry(string Target, string Label, string? ProcessName, Icon Icon)
+    {
+        public IntPtr Window { get; set; }
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct ShellFileInfo
@@ -294,6 +393,10 @@ public sealed class DesktopChrome : IDisposable
     private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
 
