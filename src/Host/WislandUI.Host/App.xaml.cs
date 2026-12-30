@@ -1,4 +1,5 @@
 using Microsoft.UI.Dispatching;
+using WislandUI.Adapters.Sqlite.ControlCenter;
 using Microsoft.UI.Xaml;
 using WislandUI.Adapters.Desktop;
 using WislandUI.Adapters.Memory.Widgets;
@@ -16,6 +17,8 @@ public partial class App : Microsoft.UI.Xaml.Application
     private DesktopClockWidget? widget;
     private IDesktopInfo desktop = null!;
     private StartupLayout layout = null!;
+    private readonly Dictionary<string, ControlCenterPanel> panels = [];
+    private SqliteControlLayouts? controlLayouts;
     private int topologyTicks;
     private bool recovering;
     private ClockFace face;
@@ -58,11 +61,14 @@ public partial class App : Microsoft.UI.Xaml.Application
                 widget = null;
             }, MoveClockAsync);
             tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
+            tray.EnableControlCenter(OpenControlCenter);
             timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += OnTick;
             timer.Start();
             WriteLog("Desktop clock started.");
+            if (Environment.GetCommandLineArgs().Contains("--control-center", StringComparer.OrdinalIgnoreCase))
+                OpenControlCenter(layout.Displays[0].WorkArea.X, layout.Displays[0].WorkArea.Y);
         }
         catch (Exception exception)
         {
@@ -70,6 +76,34 @@ public partial class App : Microsoft.UI.Xaml.Application
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
         }
+    }
+
+    private void OpenControlCenter(int x, int y)
+    {
+        try
+        {
+            var displays = desktop.GetDisplays();
+            var display = displays.FirstOrDefault(d => x >= d.Bounds.X && y >= d.Bounds.Y &&
+                x < (long)d.Bounds.X + d.Bounds.Width && y < (long)d.Bounds.Y + d.Bounds.Height)
+                ?? displays.First();
+            if (!panels.TryGetValue(display.Id, out var panel) || panel.Closed)
+            {
+                controlLayouts ??= new SqliteControlLayouts(Path.Combine(DataDirectory(), "layout.sqlite3"));
+                panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop);
+            }
+            panel.Open();
+        }
+        catch (Exception exception)
+        {
+            WriteLog(exception.ToString());
+            DesktopTray.ShowStartupError("No se pudo abrir el centro de control.");
+        }
+    }
+
+    private void ClosePanels()
+    {
+        foreach (var panel in panels.Values) panel.Dispose();
+        panels.Clear();
     }
 
     private async Task MoveClockAsync(DisplayInfo destination)
@@ -106,6 +140,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 {
                     widget?.Dispose();
                     widget = null;
+                    if (!layout.Displays.SequenceEqual(displays)) ClosePanels();
                     layout = layout with { Displays = displays };
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
                     widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, face);
@@ -132,6 +167,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void Stop()
     {
+        ClosePanels();
         timer?.Stop();
         if (timer is not null) timer.Tick -= OnTick;
         timer = null;
