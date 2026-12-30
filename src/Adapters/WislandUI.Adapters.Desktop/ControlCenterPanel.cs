@@ -18,6 +18,11 @@ public sealed class ControlCenterPanel : IDisposable
         => window = new(display, layouts, desktop, audio, media, captureDirectory);
     public bool Closed => window.IsDisposed;
     public void Open() { window.Show(); window.Activate(); }
+    public void SetDesktopVisible(bool visible)
+    {
+        if (window.IsDisposed || window.Visible == visible) return;
+        if (visible) window.Show(); else window.Hide();
+    }
     public void Dispose() => window.Dispose();
 
     private sealed class PanelWindow : Form
@@ -68,6 +73,7 @@ public sealed class ControlCenterPanel : IDisposable
             ShowInTaskbar = false;
             KeyPreview = true;
             Text = "Centro de control";
+            Font = new Font("Segoe UI", 10f, GraphicsUnit.Point);
             Shown += async (_, _) =>
             {
                 Rebuild();
@@ -78,6 +84,8 @@ public sealed class ControlCenterPanel : IDisposable
             timer.Tick += async (_, _) => await RefreshState();
             KeyDown += (_, args) => { if (args.KeyCode == Keys.Escape) Close(); };
         }
+
+        protected override bool ShowWithoutActivation => true;
 
         private int Px(double dip) => Math.Max(1, (int)Math.Round(dip * display.Scale));
 
@@ -160,7 +168,7 @@ public sealed class ControlCenterPanel : IDisposable
                     else
                     {
                         var button = AddButton(card, NameOf(tile), 8, 2, w - 16, 71,
-                            () => tile is ControlTile.Settings or ControlTile.FileExplorer ? Launch(tile) : ToggleRadio(tile), NameOf(tile));
+                            () => tile is ControlTile.Settings or ControlTile.FileExplorer or ControlTile.TaskManager ? Launch(tile) : ToggleRadio(tile), NameOf(tile));
                         var icon = DrawTileIcon(tile);
                         button.Image = icon;
                         button.ImageAlign = ContentAlignment.MiddleLeft;
@@ -257,7 +265,7 @@ public sealed class ControlCenterPanel : IDisposable
                 if (version == revision && !IsDisposed)
                 {
                     foreach (var (tile, button) in actions)
-                        if (tile is not (ControlTile.Settings or ControlTile.FileExplorer)) { button.Text = NameOf(tile) + "\nNo disponible"; button.Enabled = false; }
+                        if (tile is not (ControlTile.Settings or ControlTile.FileExplorer or ControlTile.TaskManager)) { button.Text = NameOf(tile) + "\nNo disponible"; button.Enabled = false; }
                 }
             }
             finally { busy = false; }
@@ -287,8 +295,12 @@ public sealed class ControlCenterPanel : IDisposable
         {
             try
             {
-                string target = tile == ControlTile.Settings ? "ms-settings:" :
-                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+                string target = tile switch
+                {
+                    ControlTile.Settings => "ms-settings:",
+                    ControlTile.TaskManager => Path.Combine(Environment.SystemDirectory, "Taskmgr.exe"),
+                    _ => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe")
+                };
                 Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
                 Close();
             }
@@ -330,6 +342,9 @@ public sealed class ControlCenterPanel : IDisposable
                     g.DrawLine(pen, 7, 20, 23, 20);
                     g.FillEllipse(dot, 10, 7, 6, 6);
                     g.FillEllipse(dot, 17, 17, 6, 6);
+                    break;
+                case ControlTile.TaskManager:
+                    g.DrawLines(pen, new Point[] { new(5, 21), new(10, 15), new(14, 18), new(19, 8), new(25, 12) });
                     break;
                 case ControlTile.FileExplorer:
                     g.DrawLines(pen, new Point[] { new(6, 21), new(6, 9), new(13, 9), new(16, 12), new(24, 12), new(24, 21), new(6, 21) });
@@ -411,9 +426,7 @@ public sealed class ControlCenterPanel : IDisposable
 
         private Button AddButton(Control parent, string text, int x, int y, int w, int h, Func<Task> click, string? name = null)
         {
-            var button = new Button { Text = text, AccessibleName = name ?? text, ForeColor = ink,
-                BackColor = Color.Transparent, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false };
-            button.FlatAppearance.BorderSize = 0;
+            var button = new GlassButton { Text = text, AccessibleName = name ?? text, ForeColor = ink };
             button.Click += async (_, _) => await click();
             Place(parent, button, x, y, w, h);
             return button;
@@ -436,7 +449,7 @@ public sealed class ControlCenterPanel : IDisposable
         {
             ControlTile.Wifi => "Wi-Fi", ControlTile.Bluetooth => "Bluetooth",
             ControlTile.Brightness => "Brillo", ControlTile.Battery => "Batería", ControlTile.Volume => "Sonido",
-            ControlTile.Settings => "Ajustes", ControlTile.FileExplorer => "Archivos", ControlTile.Media => "Reproducción",
+            ControlTile.Settings => "Ajustes", ControlTile.FileExplorer => "Archivos", ControlTile.Media => "Reproducción", ControlTile.TaskManager => "Procesos",
             _ => throw new ArgumentOutOfRangeException(nameof(tile))
         };
 
