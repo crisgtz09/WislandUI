@@ -19,11 +19,13 @@ internal sealed class DesktopEditSurface : Form
     private DisplayInfo display;
     private double aspect;
     private Bitmap? frost;
+    private bool light;
 
     public DesktopEditSurface(DisplayInfo display, Func<IReadOnlyList<DisplayInfo>> displays,
         Action<bool> dragState, Action<WidgetPlacement> dropped, Action finish)
     {
         this.display = display;
+        light = theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127;
         this.displays = displays;
         this.dragState = dragState;
         this.dropped = dropped;
@@ -45,16 +47,30 @@ internal sealed class DesktopEditSurface : Form
         aspect = placement.Height / (double)placement.Width;
         var area = DesktopSurfaceLayout.ResolveWidget(placement, [monitor]);
         Bounds = new Rectangle(area.X, area.Y, area.Width, area.Height);
-        frost?.Dispose();
-        frost = WallpaperFrost.Load(monitor.Bounds, area);
+        var next = WallpaperFrost.Load(monitor.Bounds, area);
+        if (IsDisposed || Disposing) { next?.Dispose(); return; }
+        var previous = frost;
+        frost = next;
+        previous?.Dispose();
+        light = theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127;
         Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        if (Width < 1 || Height < 1) return;
+        if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
         using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
-        ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127, frost, null);
+        try { ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, light, frost, null); }
+        catch (Exception error) when (PaintDiagnostics.IsRecoverable(error))
+        {
+            PaintDiagnostics.Record("Clock editor", error);
+            try { ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, light, null, null); }
+            catch (Exception fallback) when (PaintDiagnostics.IsRecoverable(fallback))
+            {
+                PaintDiagnostics.Record("Clock editor fallback", fallback);
+                return;
+            }
+        }
         e.Graphics.DrawImageUnscaled(bitmap, 0, 0);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         int grip = Grip;
@@ -134,14 +150,17 @@ internal sealed class DesktopEditSurface : Form
         base.OnResize(e);
         if (Width < 2 || Height < 2) return;
         using var shape = GlassMaterial.Rounded(new RectangleF(0, 0, Width, Height), Math.Min(24 * (float)(display?.Scale ?? 1), Math.Min(Width, Height) / 2f));
-        var previous = Region;
         Region = new Region(shape);
-        previous?.Dispose();
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) frost?.Dispose();
+        if (disposing)
+        {
+            var previous = frost;
+            frost = null;
+            previous?.Dispose();
+        }
         base.Dispose(disposing);
     }
 
@@ -168,3 +187,4 @@ public sealed class DesktopEditSession : IDisposable
     public void Dispose() => surface.Dispose();
     private sealed record WindowOwner(nint Handle) : IWin32Window;
 }
+

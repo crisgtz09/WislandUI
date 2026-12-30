@@ -27,6 +27,9 @@ public sealed class DesktopChrome : IDisposable
     private MediaSessionState? media;
     private readonly UISettings theme = new();
     private int ticks;
+    private bool light;
+    private bool disposed;
+    private bool refreshingApps;
     private bool? barVisible;
     private bool? dockVisible;
     private readonly AppBarReservation topReservation, bottomReservation;
@@ -41,6 +44,7 @@ public sealed class DesktopChrome : IDisposable
         this.openGallery = openGallery;
         this.openOrganizer = openOrganizer;
         this.toggleMedia = toggleMedia;
+        light = theme.GetColorValue(UIColorType.Background).G > 127;
         apps = DiscoverApps();
         var work = display.WorkArea;
         int pad = Px(10);
@@ -73,11 +77,13 @@ public sealed class DesktopChrome : IDisposable
     }
 
     private int Px(double value) => Math.Max(1, (int)Math.Round(value * display.Scale));
-    private GlassMaterial Material(Bitmap? frost) => new(theme.GetColorValue(UIColorType.Background).G > 127,
+    private GlassMaterial Material(Bitmap? frost) => new(light,
         frost is null ? (byte)226 : (byte)104);
 
     public void Refresh()
     {
+        if (disposed) return;
+        light = theme.GetColorValue(UIColorType.Background).G > 127;
         RefreshVisibility();
         if (++runningTicks >= 5) { runningTicks = 0; RefreshRunning(); }
         if (++ticks >= 2)
@@ -227,8 +233,10 @@ public sealed class DesktopChrome : IDisposable
 
     private void DrawDock(Graphics g, Rectangle area, Bitmap? frost)
     {
+        if (area.Width <= 2 || area.Height <= 2) return;
         var material = Material(frost);
         PaintGlass(g, area, Px(23), material, frost);
+        if (apps.Count == 0) return;
         float slot = (area.Width - Px(16)) / (float)apps.Count;
         for (int i = 0; i < apps.Count; i++)
         {
@@ -248,7 +256,12 @@ public sealed class DesktopChrome : IDisposable
             }
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.DrawImage(item.Icon, new Rectangle(x, y, size, size));
+            try { g.DrawImage(item.Icon, new Rectangle(x, y, size, size)); }
+            catch (Exception error) when (PaintDiagnostics.IsRecoverable(error))
+            {
+                PaintDiagnostics.Record("Dock icon: " + item.Label, error);
+                g.DrawIcon(SystemIcons.Application, new Rectangle(x, y, size, size));
+            }
             if (item.Windows.Count > 0)
             {
                 using var indicator = new SolidBrush(material.Ink);
@@ -259,6 +272,7 @@ public sealed class DesktopChrome : IDisposable
 
     private int DockIndex(Point point)
     {
+        if (apps.Count == 0) return -1;
         float slot = (dock.ClientSize.Width - Px(16)) / (float)apps.Count;
         if (slot <= 0) return -1;
         int index = (int)Math.Floor((point.X - Px(8)) / slot);
@@ -274,6 +288,14 @@ public sealed class DesktopChrome : IDisposable
     }
 
     private void RefreshRunning()
+    {
+        if (disposed || refreshingApps) return;
+        refreshingApps = true;
+        try { RefreshRunningCore(); }
+        finally { refreshingApps = false; }
+    }
+
+    private void RefreshRunningCore()
     {
         var windows = WindowsTaskWindows.List();
         foreach (var item in apps)
@@ -335,6 +357,7 @@ public sealed class DesktopChrome : IDisposable
         if (index < 0) return;
         var item = apps[index];
         RefreshRunning();
+        if (!apps.Contains(item)) return;
         if (item.Windows.Count == 1) WindowsTaskWindows.Activate(item.Windows[0].Handle);
         else if (item.Windows.Count > 1) OpenTasks(item.Windows, new Point(dock.Left + point.X, dock.Top - Px(140)));
         else if (item.Pinned) WindowsTaskWindows.Open(item.Target);
@@ -432,7 +455,7 @@ public sealed class DesktopChrome : IDisposable
                     var getIcon = Marshal.GetDelegateForFunctionPointer<GetImageListIcon>(Marshal.ReadIntPtr(table, 10 * IntPtr.Size));
                     if (getIcon(list, indexed.IconIndex, 1, out var handle) >= 0 && handle != IntPtr.Zero)
                     {
-                        try { return Icon.FromHandle(handle).ToBitmap(); }
+                        try { using var icon = (Icon)Icon.FromHandle(handle).Clone(); return icon.ToBitmap(); }
                         finally { DestroyIcon(handle); }
                     }
                 }
@@ -442,7 +465,7 @@ public sealed class DesktopChrome : IDisposable
         result = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100);
         if (result != IntPtr.Zero && info.Icon != IntPtr.Zero)
         {
-            try { return Icon.FromHandle(info.Icon).ToBitmap(); }
+            try { using var icon = (Icon)Icon.FromHandle(info.Icon).Clone(); return icon.ToBitmap(); }
             finally { DestroyIcon(info.Icon); }
         }
         return SystemIcons.Application.ToBitmap();
@@ -461,6 +484,8 @@ public sealed class DesktopChrome : IDisposable
 
     public void Dispose()
     {
+        if (disposed) return;
+        disposed = true;
         visibilityTimer.Stop();
         visibilityTimer.Dispose();
         topReservation.Dispose();
@@ -544,7 +569,7 @@ public sealed class DesktopChrome : IDisposable
         {
             if (cornerRadius <= 0 || Width < 2 || Height < 2) return;
             using var path = GlassMaterial.Rounded(new RectangleF(0, 0, Width, Height), Math.Min(cornerRadius, Math.Min(Width, Height) / 2f));
-            var old = Region; Region = new Region(path); old?.Dispose();
+            Region = new Region(path);
         }
         protected override void WndProc(ref Message message)
         {
@@ -557,17 +582,38 @@ public sealed class DesktopChrome : IDisposable
         }
         public void SetFrost(PixelBounds screen)
         {
-            frost?.Dispose();
-            frost = WallpaperFrost.Load(screen, new PixelBounds(Left, Top, Width, Height));
+            if (IsDisposed || Disposing || Width < 1 || Height < 1) return;
+            var next = WallpaperFrost.Load(screen, new PixelBounds(Left, Top, Width, Height));
+            if (IsDisposed || Disposing) { next?.Dispose(); return; }
+            var previous = frost;
+            frost = next;
+            previous?.Dispose();
+            Invalidate();
         }
 
         private void Render(Graphics graphics, Rectangle bounds)
         {
+            if (bounds.Width <= 2 || bounds.Height <= 2) return;
             using var background = new SolidBrush(Color.FromArgb(36, 37, 42));
             graphics.FillRectangle(background, bounds);
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-            paint(graphics, bounds, frost);
+            var state = graphics.Save();
+            try { paint(graphics, bounds, frost); }
+            catch (Exception error) when (PaintDiagnostics.IsRecoverable(error))
+            {
+                PaintDiagnostics.Record(Text, error);
+                graphics.Restore(state);
+                state = graphics.Save();
+                graphics.FillRectangle(background, bounds);
+                try { paint(graphics, bounds, null); }
+                catch (Exception fallback) when (PaintDiagnostics.IsRecoverable(fallback))
+                {
+                    PaintDiagnostics.Record(Text + " fallback", fallback);
+                    graphics.FillRectangle(background, bounds);
+                }
+            }
+            finally { graphics.Restore(state); }
         }
 
         protected override void OnPaint(PaintEventArgs e) => Render(e.Graphics, ClientRectangle);
@@ -585,9 +631,15 @@ public sealed class DesktopChrome : IDisposable
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) frost?.Dispose();
+            if (disposing)
+            {
+                var previous = frost;
+                frost = null;
+                previous?.Dispose();
+            }
             base.Dispose(disposing);
         }
     }
 }
+
 
