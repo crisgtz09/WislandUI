@@ -30,6 +30,23 @@ public sealed class SqliteWidgetLayoutStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task EditPersistsFaceAndSizeTogetherAndRejectsAStaleGallery()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var catalog = new InMemoryWidgetCatalog([new("clock", 100, 80), new("clock.analog", 100, 100)]);
+        WidgetLayoutService Open() => new(catalog, new SqliteWidgetLayoutStore(DatabasePath));
+        var original = await Open().AddAsync("clock", NewWidget().Placement, token);
+        var placement = new WidgetPlacement("external", 10, 90, 170, 170);
+        var edited = await Open().EditAsync(original, "clock.analog", placement, token);
+        Assert.NotNull(edited);
+        Assert.Equal(original.Id, edited.Id);
+        Assert.Equal("clock.analog", edited.DefinitionKey);
+        Assert.Equal(placement, edited.Placement);
+        Assert.Null(await Open().EditAsync(original, "clock", original.Placement, token));
+        Assert.Equal(edited, Assert.Single(await Open().ListAsync(token)));
+    }
+
+    [Fact]
     public async Task DuplicateIdentifierDoesNotOverwriteStoredWidget()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
