@@ -26,11 +26,17 @@ try {
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
         Start-Sleep -Milliseconds 250
-        $closed = $false
-        try { $null = $done.Current.Name }
-        catch [System.Windows.Automation.ElementNotAvailableException] { $closed = $true }
-    } while (-not $closed -and [DateTime]::UtcNow -lt $deadline)
-    if (-not $closed -or $process.HasExited) { throw 'Saving the gallery did not return to desktop mode.' }
+        $open = $false
+        foreach ($window in $root.FindAll([System.Windows.Automation.TreeScope]::Children, $processCondition)) {
+            if ($window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $doneCondition)) {
+                $open = $true
+                break
+            }
+        }
+        $process.Refresh()
+        if ($process.HasExited) { throw "WislandUI exited after saving ($($process.ExitCode))." }
+    } while ($open -and [DateTime]::UtcNow -lt $deadline)
+    if ($open) { throw 'Gallery remained open after saving.' }
 } finally {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
 }

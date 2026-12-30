@@ -19,6 +19,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private int topologyTicks;
     private bool recovering;
     private ClockFace Face => ClockOptions.FromKey(layout.Widget.DefinitionKey);
+    private Window? lifetimeWindow;
     private ClockGallery? gallery;
     private DesktopTray? tray;
     private DispatcherQueueTimer? timer;
@@ -43,6 +44,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 return;
             }
 
+            lifetimeWindow = new Window();
             desktop = new DesktopInfoService(
                 new SystemClock(TimeProvider.System),
                 new WindowsBatteryStatusReader(),
@@ -179,6 +181,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         ownsInstance = false;
         instance?.Dispose();
         instance = null;
+        lifetimeWindow?.Close();
+        lifetimeWindow = null;
         Exit();
     }
 
