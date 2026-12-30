@@ -107,13 +107,20 @@ public sealed class ExplorerDesktopLayer
             throw new InvalidOperationException("The Explorer desktop layer was lost.");
         }
 
-        if (insertAfter != IntPtr.Zero && GetWindow(window, 3) != insertAfter)
+        if (insertAfter != IntPtr.Zero && !IsBelow(window, insertAfter))
         {
             if (!SetWindowPos(window, insertAfter, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010))
             {
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             }
         }
+    }
+
+    private static bool IsBelow(IntPtr window, IntPtr anchor)
+    {
+        for (var previous = GetWindow(window, 3); previous != IntPtr.Zero; previous = GetWindow(previous, 3))
+            if (previous == anchor) return true;
+        return false;
     }
 
     [StructLayout(LayoutKind.Sequential)]
