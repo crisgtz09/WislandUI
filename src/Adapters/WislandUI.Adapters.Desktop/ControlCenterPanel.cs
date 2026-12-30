@@ -408,7 +408,7 @@ public sealed class ControlCenterPanel : IDisposable
                     shape.Translate(card.Left, card.Top);
                     visible.Union(shape);
                 }
-                graphics.SetClip(visible);
+                graphics.SetClip(visible, CombineMode.Replace);
                 graphics.DrawImageUnscaled(source, 0, 0);
             }
             bitmap.Save(Path.Combine(captureDirectory!, "control-center.png"), ImageFormat.Png);

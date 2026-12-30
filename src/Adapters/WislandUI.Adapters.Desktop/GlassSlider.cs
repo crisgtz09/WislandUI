@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 
 namespace WislandUI.Adapters.Desktop;
@@ -15,6 +16,7 @@ internal sealed class GlassSlider : Control
         AccessibleRole = AccessibleRole.Slider;
     }
 
+    [DefaultValue(0)]
     public int Value
     {
         get => value;
