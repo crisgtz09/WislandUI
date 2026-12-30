@@ -37,19 +37,19 @@ public sealed class DesktopChrome : IDisposable
         int barWidth = Math.Max(1, work.Width - 2 * pad);
         int barHeight = Px(38);
         bar = new ChromeWindow(new Rectangle(work.X + pad, work.Y + pad, barWidth, barHeight),
-            Px(17), DrawBar, BarClick);
+            Px(17), "WislandUI - Barra superior", DrawBar, BarClick);
         int dockWidth = Math.Min(barWidth, Px(24 + apps.Count * 60));
         int dockHeight = Px(68);
         dock = new ChromeWindow(new Rectangle(work.X + (work.Width - dockWidth) / 2,
             work.Y + Math.Max(0, work.Height - dockHeight - pad), dockWidth, dockHeight),
-            Px(24), DrawDock, DockClick);
+            Px(24), "WislandUI - Dock", DrawDock, DockClick);
         bar.SetFrost(display.Bounds);
         dock.SetFrost(display.Bounds);
     }
 
     private int Px(double value) => Math.Max(1, (int)Math.Round(value * display.Scale));
     private GlassMaterial Material(Bitmap? frost) => new(theme.GetColorValue(UIColorType.Background).G > 127,
-        frost is null ? (byte)240 : (byte)148);
+        frost is null ? (byte)226 : (byte)104);
 
     public void Refresh()
     {
@@ -78,7 +78,7 @@ public sealed class DesktopChrome : IDisposable
     private void DrawBar(Graphics g, Rectangle area, Bitmap? frost)
     {
         var material = Material(frost);
-        material.Paint(g, new RectangleF(1, 1, area.Width - 2, area.Height - 2), Px(16), frost);
+        PaintGlass(g, area, Px(16), material, frost);
         using var ink = new SolidBrush(material.Ink);
         using var font = new Font("Segoe UI Semibold", Px(13), GraphicsUnit.Pixel);
         using var detail = new Font("Segoe UI", Px(12), GraphicsUnit.Pixel);
@@ -87,7 +87,7 @@ public sealed class DesktopChrome : IDisposable
         using var left = new StringFormat { LineAlignment = StringAlignment.Center };
         if (area.Width > Px(420))
         {
-            g.DrawString("WislandUI", font, ink, new RectangleF(Px(14), 0, Px(95), area.Height), left);
+            g.DrawString("WislandUI", font, ink, new RectangleF(Px(16), 0, Px(95), area.Height), left);
             g.DrawString("Widgets", detail, ink, new RectangleF(Px(112), 0, Px(82), area.Height), center);
             if (area.Width > Px(650))
                 g.DrawString("Escritorio", detail, ink, new RectangleF(Px(205), 0, Px(100), area.Height), center);
@@ -96,13 +96,44 @@ public sealed class DesktopChrome : IDisposable
         try { battery = desktop.GetBatteryStatus(); }
         catch (System.ComponentModel.Win32Exception) { }
         string status = battery?.IsPresent == true && battery.Percentage is int v ? $"{v}%   ·   " : "";
-        status += desktop.GetLocalTime().ToString("HH:mm");
+        var now = desktop.GetLocalTime();
+        status += now.ToString("HH:mm");
+        if (area.Width > Px(760))
+            g.DrawString(now.ToString("ddd d MMM"), detail, ink,
+                new RectangleF(area.Width / 2f - Px(80), 0, Px(160), area.Height), center);
         g.DrawString(status, font, ink, new RectangleF(Math.Max(0, area.Width - Px(290)), 0,
             Math.Min(area.Width, Px(156)), area.Height), right);
         using var highlight = new SolidBrush(Color.FromArgb(28, material.Ink));
         using var pill = GlassMaterial.Rounded(new RectangleF(area.Width - Px(124), Px(5), Px(114), area.Height - Px(10)), Px(12));
         g.FillPath(highlight, pill);
-        g.DrawString("Controles", font, ink, new RectangleF(area.Width - Px(124), 0, Px(114), area.Height), center);
+        g.DrawString("Controles", detail, ink, new RectangleF(area.Width - Px(108), 0, Px(88), area.Height), center);
+        using var pen = new Pen(material.Ink, Px(1));
+        int gx = area.Width - Px(113);
+        int gy = area.Height / 2;
+        g.DrawLine(pen, gx, gy - Px(4), gx + Px(11), gy - Px(4));
+        g.DrawLine(pen, gx, gy + Px(4), gx + Px(11), gy + Px(4));
+        g.FillEllipse(ink, gx + Px(3), gy - Px(6), Px(4), Px(4));
+        g.FillEllipse(ink, gx + Px(6), gy + Px(2), Px(4), Px(4));
+    }
+
+    private static void PaintGlass(Graphics graphics, Rectangle area, int radius, GlassMaterial material, Bitmap? frost)
+    {
+        var bounds = new RectangleF(1, 1, area.Width - 2, area.Height - 2);
+        material.Paint(graphics, bounds, radius, frost);
+        using var path = GlassMaterial.Rounded(bounds, radius);
+        using var sheen = new LinearGradientBrush(bounds, Color.FromArgb(78, Color.White),
+            Color.FromArgb(24, Color.Black), LinearGradientMode.Vertical)
+        {
+            InterpolationColors = new ColorBlend
+            {
+                Positions = [0, .18f, .50f, .85f, 1],
+                Colors = [Color.FromArgb(88, Color.White), Color.FromArgb(24, Color.White),
+                    Color.Transparent, Color.FromArgb(14, Color.Black), Color.FromArgb(42, Color.White)]
+            }
+        };
+        graphics.FillPath(sheen, path);
+        using var rim = new Pen(Color.FromArgb(100, Color.White), 1);
+        graphics.DrawPath(rim, path);
     }
 
     private void BarClick(Point point)
@@ -116,7 +147,7 @@ public sealed class DesktopChrome : IDisposable
     private void DrawDock(Graphics g, Rectangle area, Bitmap? frost)
     {
         var material = Material(frost);
-        material.Paint(g, new RectangleF(1, 1, area.Width - 2, area.Height - 2), Px(23), frost);
+        PaintGlass(g, area, Px(23), material, frost);
         float slot = (area.Width - Px(16)) / (float)apps.Count;
         for (int i = 0; i < apps.Count; i++)
         {
@@ -161,10 +192,37 @@ public sealed class DesktopChrome : IDisposable
         {
             var match = shortcuts.FirstOrDefault(path => Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase));
             if (match is not null && !entries.Any(entry => entry.Target == match))
-                entries.Add(new DockEntry(match, ReadIcon(match)));
+                entries.Add(new DockEntry(match, ReadApplicationIcon(match)));
             if (entries.Count == 7) break;
         }
         return entries;
+    }
+
+    private static Icon ReadApplicationIcon(string shortcut)
+    {
+        object? shell = null;
+        object? link = null;
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType is not null)
+            {
+                shell = Activator.CreateInstance(shellType);
+                if (shell is not null)
+                {
+                    link = ((dynamic)shell).CreateShortcut(shortcut);
+                    string target = ((dynamic)link!).TargetPath;
+                    if (File.Exists(target)) return ReadIcon(target);
+                }
+            }
+        }
+        catch (Exception error) when (error is COMException or InvalidCastException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { }
+        finally
+        {
+            if (link is not null && Marshal.IsComObject(link)) Marshal.FinalReleaseComObject(link);
+            if (shell is not null && Marshal.IsComObject(shell)) Marshal.FinalReleaseComObject(shell);
+        }
+        return ReadIcon(shortcut);
     }
 
     internal static Icon ReadIcon(string path)
@@ -217,9 +275,10 @@ public sealed class DesktopChrome : IDisposable
         private readonly Action<Graphics, Rectangle, Bitmap?> paint;
         private Bitmap? frost;
 
-        public ChromeWindow(Rectangle bounds, int radius, Action<Graphics, Rectangle, Bitmap?> paint, Action<Point> click)
+        public ChromeWindow(Rectangle bounds, int radius, string title, Action<Graphics, Rectangle, Bitmap?> paint, Action<Point> click)
         {
             this.paint = paint;
+            Text = title;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             AutoScaleMode = AutoScaleMode.None;
