@@ -4,7 +4,7 @@ A modular desktop extension for Windows 11 focused on customizable desktop widge
 
 ## Development
 
-WislandUI is in early development. The first milestone establishes the widget engine and its application interfaces before adding the Windows presentation layer.
+Download a [Windows 11 x64 preview](https://github.com/crisgtz09/WislandUI/releases) or follow the [build and launch instructions](docs/windows-preview.md).
 
 ## Architecture
 

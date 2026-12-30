@@ -4,7 +4,11 @@ WislandUI is a self-contained, unpackaged Windows 11 x64 application. WinUI is t
 
 The clock is a nonactivating, click-through child of the desktop shell below the icon layer. It is excluded from the taskbar and Alt+Tab. The default layout is placed at the upper-right edge of the primary display; prior preview defaults are migrated once. The clock reads local time and refreshes battery status every thirty seconds. The persisted layout uses monitor-relative device-independent coordinates and falls back to the primary monitor.
 
-Right-click the WislandUI notification-area icon and select Salir de WislandUI to exit. The desktop adapter relies on Explorer shell internals and does not display a floating fallback if a suitable layer cannot be found. The current preview does not restore the widget after Explorer restarts. Its surface uses per-pixel translucency, not wallpaper blur; widget editing and interactive system controls are separate milestones.
+## Try the preview
+
+Download the Windows x64 ZIP and checksum from the [preview releases](https://github.com/crisgtz09/WislandUI/releases). Extract the complete folder and run `WislandUI.exe`. Right-click the notification-area icon to open the gallery, edit the control center, move the clock to another monitor, or exit.
+
+Open **Centro de control → Editar** to remove a control, restore it, or change its order. The panel saves each change for the selected monitor. An empty panel retains its Edit button. Wi-Fi and Bluetooth depend on the radios and permissions Windows exposes. Brightness depends on the display's DDC/CI support.
 
 ## Build
 

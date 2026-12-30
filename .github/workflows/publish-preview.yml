@@ -1,0 +1,42 @@
+name: Publish preview ZIP
+
+on:
+  push:
+    branches: [main]
+    paths: [release/preview-version.txt]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/windows-preview.yml
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: wislandui-win-x64-preview
+          path: bundle
+      - name: Package and publish verified Windows binaries
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(cat release/preview-version.txt)
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]+$ ]]
+          archive="WislandUI-${version}-win-x64.zip"
+          test -s bundle/WislandUI.exe
+          test -s bundle/WislandUI.pri
+          (cd bundle && zip -q -r "../$archive" .)
+          unzip -tq "$archive"
+          sha256sum "$archive" > "$archive.sha256"
+          gh release create "$version" "$archive" "$archive.sha256" --target "$GITHUB_SHA" --prerelease \
+            --title "WislandUI $version" --notes-file release/preview-notes.md
