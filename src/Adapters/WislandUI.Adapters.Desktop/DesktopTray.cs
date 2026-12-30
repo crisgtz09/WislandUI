@@ -39,6 +39,15 @@ public sealed class DesktopTray : IDisposable
         };
     }
 
+    public void EnableControlCenter(Action<int, int> open)
+    {
+        var item = new ToolStripMenuItem("Centro de control");
+        Point invocation = Point.Empty;
+        menu.Opening += (_, _) => invocation = Cursor.Position;
+        item.Click += (_, _) => open(invocation.X, invocation.Y);
+        menu.Items.Insert(0, item);
+    }
+
     public void SetFace(ClockFace face)
     {
         foreach (ToolStripMenuItem item in faces.DropDownItems) item.Checked = Equals(item.Tag, face);
