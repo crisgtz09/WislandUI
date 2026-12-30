@@ -344,7 +344,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             x < (long)d.Bounds.X + d.Bounds.Width && y < (long)d.Bounds.Y + d.Bounds.Height) ?? layout.Displays.First();
         gallery?.Close();
         if (organizer is { IsDisposed: false }) { organizer.Dispose(); organizer = null; return; }
-        organizer = new DesktopOrganizer(display, new DesktopOrganizationService(new WindowsDesktopItemReader()));
+        organizer = new DesktopOrganizer(display, new DesktopOrganizationService(new WindowsDesktopItemReader()), VisualCaptureDirectory());
         organizer.Show();
         organizer.Activate();
     }
@@ -388,7 +388,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (gallery is null)
         {
             gallery = new ClockGallery(layout.Widget, layout.Displays, SaveEditAsync, layout.Extras.Select(item => item.DefinitionKey).ToArray(),
-                ToggleLiveWidgetAsync, () => { widget?.Dispose(); widget = null; }, systemStatus, () => mediaState);
+                ToggleLiveWidgetAsync, () => { widget?.Dispose(); widget = null; }, systemStatus, () => mediaState, VisualCaptureDirectory());
             gallery.Closed += (_, _) => gallery = null;
         }
         gallery.Activate();
@@ -618,6 +618,10 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
         return new StartupLayout(widget, status, extras, displays, layout);
     }
+
+    private static string? VisualCaptureDirectory() =>
+        Environment.GetCommandLineArgs().Contains("--panel-visual-check", StringComparer.OrdinalIgnoreCase)
+            ? Path.Combine(DataDirectory(), "chrome-visual-check") : null;
 
     private static string DataDirectory()
     {

@@ -18,7 +18,7 @@ public sealed class DesktopOrganizer : Form
     private IReadOnlyList<DesktopItem> entries = [];
     private readonly List<Bitmap> icons = [];
 
-    public DesktopOrganizer(DisplayInfo display, IDesktopOrganization organization)
+    public DesktopOrganizer(DisplayInfo display, IDesktopOrganization organization, string? captureDirectory = null)
     {
         this.display = display; this.organization = organization;
         Text = "Escritorio";
@@ -57,7 +57,17 @@ public sealed class DesktopOrganizer : Form
         };
         search.TextChanged += (_, _) => RenderItems();
         Controls.Add(title); Controls.Add(close); Controls.Add(refresh); Controls.Add(search); Controls.Add(list);
-        Shown += (_, _) => LoadItems();
+        Shown += (_, _) =>
+        {
+            LoadItems();
+            if (captureDirectory is not null)
+            {
+                Directory.CreateDirectory(captureDirectory);
+                using var bitmap = new Bitmap(Width, Height);
+                DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height));
+                bitmap.Save(Path.Combine(captureDirectory, "desktop-organizer.png"), System.Drawing.Imaging.ImageFormat.Png);
+            }
+        };
         KeyDown += (_, args) => { if (args.KeyCode == Keys.Escape) Close(); };
     }
     private int Px(double value) => Math.Max(1, (int)Math.Round(value * display.Scale));

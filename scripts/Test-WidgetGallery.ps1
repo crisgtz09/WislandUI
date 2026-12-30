@@ -30,7 +30,9 @@ public static class GalleryDockProbe
     }
 }
 '@
-$process = Start-Process -FilePath (Join-Path (Resolve-Path $Directory) 'WislandUI.exe') -ArgumentList '--gallery' -PassThru
+$capture = Join-Path $env:LOCALAPPDATA 'WislandUI\chrome-visual-check\widget-gallery.png'
+if (Test-Path $capture) { Remove-Item -LiteralPath $capture }
+$process = Start-Process -FilePath (Join-Path (Resolve-Path $Directory) 'WislandUI.exe') -ArgumentList '--gallery','--panel-visual-check' -PassThru
 try {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
     $processCondition = [System.Windows.Automation.PropertyCondition]::new(
@@ -69,16 +71,10 @@ try {
         $galleryBounds.Top -lt $dock.Bottom -and $galleryBounds.Bottom -gt $dock.Top) {
         throw 'Widget gallery overlaps the Dock'
     }
-    try {
-        Add-Type -AssemblyName System.Drawing
-        $bitmap = [System.Drawing.Bitmap]::new([int]$galleryBounds.Width, [int]$galleryBounds.Height)
-        try {
-            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-            try { $graphics.CopyFromScreen([int]$galleryBounds.X, [int]$galleryBounds.Y, 0, 0, $bitmap.Size) }
-            finally { $graphics.Dispose() }
-            $bitmap.Save((Join-Path (Get-Location) 'chrome-preview/widget-gallery.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-        } finally { $bitmap.Dispose() }
-    } catch { Write-Warning "Live gallery screenshot unavailable: $_" }
+    $deadline = [datetime]::UtcNow.AddSeconds(15)
+    while (-not (Test-Path $capture) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if (-not (Test-Path $capture)) { throw 'Gallery visual render missing.' }
+    Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/widget-gallery.png')
     $done.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {

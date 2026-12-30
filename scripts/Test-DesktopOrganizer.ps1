@@ -3,7 +3,9 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Drawing
-$process = Start-Process -FilePath (Join-Path (Resolve-Path $Directory) 'WislandUI.exe') -ArgumentList '--organizer' -PassThru
+$capture = Join-Path $env:LOCALAPPDATA 'WislandUI\chrome-visual-check\desktop-organizer.png'
+if (Test-Path $capture) { Remove-Item -LiteralPath $capture }
+$process = Start-Process -FilePath (Join-Path (Resolve-Path $Directory) 'WislandUI.exe') -ArgumentList '--organizer','--panel-visual-check' -PassThru
 try {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
     $byProcess = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $process.Id)
@@ -20,15 +22,11 @@ try {
         Start-Sleep -Milliseconds 250
     } while ([datetime]::UtcNow -lt $deadline)
     if (-not $search) { throw 'Organizer search is unavailable.' }
-    $bounds = $window.Current.BoundingRectangle
-    $bitmap = [System.Drawing.Bitmap]::new([int]$bounds.Width, [int]$bounds.Height)
-    try {
-        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-        try { $graphics.CopyFromScreen([int]$bounds.X, [int]$bounds.Y, 0, 0, $bitmap.Size) }
-        finally { $graphics.Dispose() }
-        New-Item -ItemType Directory -Force -Path 'chrome-preview' | Out-Null
-        $bitmap.Save((Join-Path (Get-Location) 'chrome-preview/desktop-organizer.png'), [System.Drawing.Imaging.ImageFormat]::Png)
-    } finally { $bitmap.Dispose() }
+    $deadline = [datetime]::UtcNow.AddSeconds(15)
+    while (-not (Test-Path $capture) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+    if (-not (Test-Path $capture)) { throw 'Organizer visual render missing.' }
+    New-Item -ItemType Directory -Force -Path 'chrome-preview' | Out-Null
+    Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/desktop-organizer.png')
     $byClose = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, 'Cerrar escritorio')
     $close = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $byClose)
     if (-not $close) { throw 'Organizer close action is unavailable.' }

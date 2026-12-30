@@ -32,7 +32,7 @@ internal sealed class ClockGallery : Window
     public ClockGallery(WidgetInstance original, IReadOnlyList<DisplayInfo> displays,
         Func<WidgetInstance, ClockOption, WidgetPlacement, Task> save, string[] active,
         Func<LiveWidgetOption, Task<bool>> toggle, Action beginClock, WislandUI.Application.Ports.Inbound.ISystemStatus status,
-        Func<MediaSessionState?> media)
+        Func<MediaSessionState?> media, string? captureDirectory = null)
     {
         Title = "Galería de widgets";
         this.beginClock = beginClock;
@@ -147,6 +147,8 @@ internal sealed class ClockGallery : Window
             try
             {
                 PositionGallery();
+                root.Background = new SolidColorBrush(root.ActualTheme == ElementTheme.Light
+                    ? Windows.UI.Color.FromArgb(208, 239, 241, 245) : Windows.UI.Color.FromArgb(208, 29, 32, 38));
                 var now = DateTimeOffset.Now;
                 foreach (var option in ClockOptions.All)
                 {
@@ -170,9 +172,32 @@ internal sealed class ClockGallery : Window
                     stream.Seek(0);
                     await livePreviews[option.Kind].SetSourceAsync(stream);
                 }
+                if (captureDirectory is not null) await CaptureVisualAsync(root, captureDirectory);
             }
             catch (Exception ex) { error.Text = ex.Message; }
         };
+    }
+
+    private static async Task CaptureVisualAsync(FrameworkElement root, string directory)
+    {
+        var target = new RenderTargetBitmap();
+        await target.RenderAsync(root);
+        var pixels = await target.GetPixelsAsync();
+        using var reader = DataReader.FromBuffer(pixels);
+        var bytes = new byte[pixels.Length];
+        reader.ReadBytes(bytes);
+        Directory.CreateDirectory(directory);
+        using var stream = new InMemoryRandomAccessStream();
+        var encoder = await Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, stream);
+        encoder.SetPixelData(Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
+            (uint)target.PixelWidth, (uint)target.PixelHeight, 96, 96, bytes);
+        await encoder.FlushAsync();
+        stream.Seek(0);
+        using var output = new DataReader(stream);
+        await output.LoadAsync((uint)stream.Size);
+        var png = new byte[stream.Size];
+        output.ReadBytes(png);
+        await File.WriteAllBytesAsync(Path.Combine(directory, "widget-gallery.png"), png);
     }
 
     private void LayoutCards(string category)
