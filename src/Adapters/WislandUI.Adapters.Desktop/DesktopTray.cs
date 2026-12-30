@@ -9,6 +9,7 @@ public sealed class DesktopTray : IDisposable
 
     private readonly ToolStripMenuItem faces = new("Reloj");
     private readonly ToolStripMenuItem monitors = new("Mover a pantalla");
+    private readonly ToolStripMenuItem taskbar = new("Ocultar automáticamente la barra de Windows");
     private readonly ToolStripMenuItem clean = new("Modo limpio");
     private readonly ToolStripMenuItem status = new("Estado del sistema");
     private readonly ToolStripMenuItem statusToggle = new("Mostrar widget");
@@ -60,6 +61,20 @@ public sealed class DesktopTray : IDisposable
         menu.Opening += (_, _) => invocation = Cursor.Position;
         item.Click += (_, _) => open(invocation.X, invocation.Y);
         menu.Items.Insert(1, item);
+    }
+
+    public void EnableTaskbar(Action toggle, bool enabled, bool ownsChange)
+    {
+        taskbar.Click += (_, _) => toggle();
+        SetTaskbar(enabled, ownsChange);
+        menu.Items.Insert(2, taskbar);
+    }
+
+    public void SetTaskbar(bool enabled, bool ownsChange)
+    {
+        taskbar.Checked = enabled;
+        taskbar.Enabled = !enabled || ownsChange;
+        taskbar.Text = ownsChange ? "Restaurar barra de Windows" : enabled ? "Barra de Windows en ocultación automática" : "Ocultar automáticamente la barra de Windows";
     }
 
     public void EnableCleanMode(Action toggle)
@@ -166,3 +181,4 @@ public sealed class DesktopTray : IDisposable
     public static void ShowStartupError(string message) =>
         MessageBox.Show(message, "WislandUI", MessageBoxButtons.OK, MessageBoxIcon.Error);
 }
+

@@ -17,6 +17,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 {
     private DesktopClockWidget? widget;
     private readonly ICleanDesktopSession cleanDesktop = new CleanDesktopSession();
+    private readonly TaskbarAutoHideSession taskbar = new();
     private SystemStatusWidget? statusWidget;
     private ISystemStatus systemStatus = null!;
     private readonly IMediaSessionControl media = new WindowsMediaSessionControl();
@@ -54,6 +55,12 @@ public partial class App : Microsoft.UI.Xaml.Application
             Exit();
             return;
         }
+        if (commandLine.Length > 1 && commandLine[1] == TaskbarAutoHideSession.WatchdogArgument)
+        {
+            await Task.Run(() => TaskbarAutoHideSession.RunWatchdog(commandLine));
+            Exit();
+            return;
+        }
         try
         {
             instance = new Mutex(false, @"Local\WislandUI.DesktopPreview");
@@ -73,6 +80,11 @@ public partial class App : Microsoft.UI.Xaml.Application
                 new WindowsDisplayTopology());
 
             systemStatus = new SystemStatusService(desktop, new WindowsMemoryStatusReader());
+            if ((automaticProfile && !File.Exists(Path.Combine(DataDirectory(), "taskbar-autohide.disabled"))) ||
+                commandLine.Contains("--taskbar-check", StringComparer.OrdinalIgnoreCase))
+            {
+                if (!taskbar.TryEnable()) WriteLog("Windows taskbar auto-hide was not available.");
+            }
             layout = await Task.Run(() => LoadLayoutAsync(desktop));
             widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
             widget.Refresh();
@@ -83,6 +95,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             tray.EnableControlCenter(OpenControlCenter);
             tray.EnableOrganization(OpenOrganizer);
             tray.EnableCleanMode(ToggleCleanMode);
+            tray.EnableTaskbar(ToggleTaskbar, taskbar.Enabled, taskbar.OwnsChange);
             tray.EnableAutomaticLayout(RestoreAutomaticLayoutAsync);
             tray.EnableStatus(ToggleStatusAsync, MoveStatusAsync);
             UpdateStatusTray();
@@ -122,6 +135,21 @@ public partial class App : Microsoft.UI.Xaml.Application
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
         }
+    }
+
+    private void ToggleTaskbar()
+    {
+        bool enabled = taskbar.Enabled;
+        bool changed = enabled ? taskbar.TryDisable() : taskbar.TryEnable();
+        tray?.SetTaskbar(taskbar.Enabled, taskbar.OwnsChange);
+        if (!changed) { DesktopTray.ShowStartupError("Windows no permitió cambiar la barra de tareas."); return; }
+        try
+        {
+            string preference = Path.Combine(DataDirectory(), "taskbar-autohide.disabled");
+            if (enabled) File.WriteAllText(preference, "1");
+            else if (File.Exists(preference)) File.Delete(preference);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { WriteLog(error.Message); }
     }
 
     private void ToggleCleanMode()
@@ -375,6 +403,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (++mediaTicks >= 5) { mediaTicks = 0; _ = RefreshMediaAsync(); }
             bool wasClean = cleanDesktop.Enabled;
             cleanDesktop.Refresh();
+            taskbar.Refresh();
+            tray?.SetTaskbar(taskbar.Enabled, taskbar.OwnsChange);
             if (wasClean != cleanDesktop.Enabled) tray?.SetCleanMode(cleanDesktop.Enabled);
             foreach (var surface in chrome) surface.Refresh();
             bool desktopVisible = DesktopChrome.IsDesktopForeground();
@@ -429,6 +459,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private void Stop()
     {
         cleanDesktop.Dispose();
+        taskbar.Dispose();
         CloseChrome();
         organizer?.Dispose();
         organizer = null;
@@ -539,3 +570,4 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private sealed record StartupLayout(WidgetInstance Widget, WidgetInstance? Status, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
 }
+

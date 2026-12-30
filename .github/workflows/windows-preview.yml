@@ -41,6 +41,9 @@ jobs:
       - name: Verify clean desktop recovery
         shell: pwsh
         run: ./scripts/Test-CleanDesktop.ps1 -Directory artifacts/wislandui-win-x64
+      - name: Verify reversible taskbar session
+        shell: pwsh
+        run: ./scripts/Test-TaskbarSession.ps1 -Directory artifacts/wislandui-win-x64
       - uses: actions/upload-artifact@v7
         with:
           name: desktop-chrome-visuals
@@ -59,3 +62,4 @@ jobs:
           path: artifacts/wislandui-win-x64/
           if-no-files-found: error
           retention-days: 7
+
