@@ -48,6 +48,15 @@ public sealed class DesktopTray : IDisposable
         menu.Items.Insert(0, item);
     }
 
+    public void EnableOrganization(Action<int, int> open)
+    {
+        var item = new ToolStripMenuItem("Escritorio organizado");
+        Point invocation = Point.Empty;
+        menu.Opening += (_, _) => invocation = Cursor.Position;
+        item.Click += (_, _) => open(invocation.X, invocation.Y);
+        menu.Items.Insert(1, item);
+    }
+
     public void SetFace(ClockFace face)
     {
         foreach (ToolStripMenuItem item in faces.DropDownItems) item.Checked = Equals(item.Tag, face);

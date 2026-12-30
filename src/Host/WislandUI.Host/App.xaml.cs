@@ -15,6 +15,7 @@ namespace WislandUI.Host;
 public partial class App : Microsoft.UI.Xaml.Application
 {
     private DesktopClockWidget? widget;
+    private DesktopOrganizer? organizer;
     private readonly List<DesktopChrome> chrome = [];
     private IDesktopInfo desktop = null!;
     private StartupLayout layout = null!;
@@ -61,6 +62,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             tray.SetFace(Face);
             tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
             tray.EnableControlCenter(OpenControlCenter);
+            tray.EnableOrganization(OpenOrganizer);
             RebuildChrome(layout.Displays);
             if (Environment.GetCommandLineArgs().Contains("--chrome-visual-check", StringComparer.OrdinalIgnoreCase))
                 chrome.First().Capture(Path.Combine(DataDirectory(), "chrome-visual-check"));
@@ -85,7 +87,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         CloseChrome();
         foreach (var display in displays.OrderByDescending(item => item.IsPrimary))
-            chrome.Add(new DesktopChrome(display, desktop, OpenControlCenter, OpenGallery));
+            chrome.Add(new DesktopChrome(display, desktop, OpenControlCenter, OpenGallery, OpenOrganizer));
         foreach (var surface in chrome) surface.Refresh();
     }
 
@@ -93,6 +95,16 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         foreach (var surface in chrome) surface.Dispose();
         chrome.Clear();
+    }
+
+    private void OpenOrganizer(int x, int y)
+    {
+        var display = layout.Displays.FirstOrDefault(d => x >= d.Bounds.X && y >= d.Bounds.Y &&
+            x < (long)d.Bounds.X + d.Bounds.Width && y < (long)d.Bounds.Y + d.Bounds.Height) ?? layout.Displays.First();
+        organizer?.Dispose();
+        organizer = new DesktopOrganizer(display, new DesktopOrganizationService(new WindowsDesktopItemReader()));
+        organizer.Show();
+        organizer.Activate();
     }
 
     private void OpenControlCenter(int x, int y)
@@ -199,6 +211,8 @@ public partial class App : Microsoft.UI.Xaml.Application
                     if (!layout.Displays.SequenceEqual(displays))
                     {
                         ClosePanels();
+                        organizer?.Dispose();
+                        organizer = null;
                         RebuildChrome(displays);
                     }
                     layout = layout with { Displays = displays };
@@ -228,6 +242,8 @@ public partial class App : Microsoft.UI.Xaml.Application
     private void Stop()
     {
         CloseChrome();
+        organizer?.Dispose();
+        organizer = null;
         ClosePanels();
         timer?.Stop();
         if (timer is not null) timer.Tick -= OnTick;

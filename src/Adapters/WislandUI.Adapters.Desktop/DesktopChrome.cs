@@ -19,16 +19,18 @@ public sealed class DesktopChrome : IDisposable
     private readonly DisplayInfo display;
     private readonly Action<int, int> openControls;
     private readonly Action openGallery;
+    private readonly Action<int, int> openOrganizer;
     private readonly UISettings theme = new();
     private int ticks;
     private bool? wasVisible;
 
-    public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery)
+    public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery, Action<int, int> openOrganizer)
     {
         this.display = display;
         this.desktop = desktop;
         this.openControls = openControls;
         this.openGallery = openGallery;
+        this.openOrganizer = openOrganizer;
         apps = DiscoverApps();
         var work = display.WorkArea;
         int pad = Px(10);
@@ -87,6 +89,8 @@ public sealed class DesktopChrome : IDisposable
         {
             g.DrawString("WislandUI", font, ink, new RectangleF(Px(14), 0, Px(95), area.Height), left);
             g.DrawString("Widgets", detail, ink, new RectangleF(Px(112), 0, Px(82), area.Height), center);
+            if (area.Width > Px(650))
+                g.DrawString("Escritorio", detail, ink, new RectangleF(Px(205), 0, Px(100), area.Height), center);
         }
         BatteryStatus? battery = null;
         try { battery = desktop.GetBatteryStatus(); }
@@ -106,6 +110,7 @@ public sealed class DesktopChrome : IDisposable
         if (point.X >= bar.ClientSize.Width - Px(130))
             openControls(display.Bounds.X + display.Bounds.Width - 1, display.WorkArea.Y);
         else if (point.X < Px(205)) openGallery();
+        else if (bar.ClientSize.Width > Px(650) && point.X < Px(305)) openOrganizer(display.Bounds.X, display.Bounds.Y);
     }
 
     private void DrawDock(Graphics g, Rectangle area, Bitmap? frost)
@@ -162,7 +167,7 @@ public sealed class DesktopChrome : IDisposable
         return entries;
     }
 
-    private static Icon ReadIcon(string path)
+    internal static Icon ReadIcon(string path)
     {
         var result = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100);
         if (result != IntPtr.Zero && info.Icon != IntPtr.Zero)
