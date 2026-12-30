@@ -15,14 +15,15 @@ public static class GalleryDockProbe
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder text, int length);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out Rect rect);
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
-    public static Rect? DockBounds(int process)
+    public static Rect? DockBounds(int process) => Bounds(process, "WislandUI - Dock");
+    public static Rect? Bounds(int process, string name)
     {
         Rect? result = null;
         EnumWindows((h,l) => {
             GetWindowThreadProcessId(h, out uint pid);
             if (pid != (uint)process || !IsWindowVisible(h)) return true;
             var title = new StringBuilder(256); GetWindowText(h, title, title.Capacity);
-            if (title.ToString() == "WislandUI - Dock" && GetWindowRect(h, out Rect rect))
+            if (title.ToString() == name && GetWindowRect(h, out Rect rect))
             { result = rect; return false; }
             return true;
         }, IntPtr.Zero);
@@ -32,6 +33,8 @@ public static class GalleryDockProbe
 '@
 $capture = Join-Path $env:LOCALAPPDATA 'WislandUI\chrome-visual-check\widget-gallery.png'
 if (Test-Path $capture) { Remove-Item -LiteralPath $capture }
+$renderLog = Join-Path $env:LOCALAPPDATA 'WislandUI\render.log'
+$initialLog = if (Test-Path $renderLog) { (Get-Item $renderLog).Length } else { 0 }
 $process = Start-Process -FilePath (Join-Path (Resolve-Path $Directory) 'WislandUI.exe') -ArgumentList '--gallery','--panel-visual-check' -PassThru
 try {
     $root = [System.Windows.Automation.AutomationElement]::RootElement
@@ -75,6 +78,20 @@ try {
     while (-not (Test-Path $capture) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     if (-not (Test-Path $capture)) { throw 'Gallery visual render missing.' }
     Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/widget-gallery.png')
+    foreach ($name in @('Digital','Grande','Analógico','Pequeño','Vertical','Mediano','Digital')) {
+        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+        $action = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if (-not $action) { throw "Clock editor action missing: $name" }
+        $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        Start-Sleep -Milliseconds 600
+        if ($process.HasExited) { throw "Preview exited after editing: $name" }
+        if ($null -eq [GalleryDockProbe]::Bounds($process.Id, 'WislandUI - Editor de reloj')) { throw "Clock editor not visible after: $name" }
+    }
+    Start-Sleep -Seconds 2
+    if ((Test-Path $renderLog) -and (Get-Item $renderLog).Length -gt $initialLog) {
+        Get-Content $renderLog -Tail 30
+        throw 'Paint failure while editing and resizing widgets.'
+    }
     $done.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $deadline = [DateTime]::UtcNow.AddSeconds(10)
     do {
@@ -93,3 +110,4 @@ try {
 } finally {
     if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
 }
+

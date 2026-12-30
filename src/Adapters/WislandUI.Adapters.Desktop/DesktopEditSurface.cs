@@ -34,6 +34,7 @@ internal sealed class DesktopEditSurface : Form
         StartPosition = FormStartPosition.Manual;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
+        Text = "WislandUI - Editor de reloj";
         DoubleBuffered = true;
         BackColor = Color.FromArgb(34, 36, 43);
         Cursor = Cursors.SizeAll;

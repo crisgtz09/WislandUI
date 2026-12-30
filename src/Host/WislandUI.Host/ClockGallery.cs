@@ -98,6 +98,7 @@ internal sealed class ClockGallery : Window
             card.Children.Add(new Image { Source = bitmap, Width = 122, Height = 70 });
             card.Children.Add(new TextBlock { Text = option.Label, HorizontalAlignment = HorizontalAlignment.Center });
             var button = new Button { Content = card, CornerRadius = new(18), Padding = new(10) };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, option.Label);
             button.Click += (_, _) => Select(option);
             tiles.Add(("Reloj", button));
         }
@@ -252,3 +253,4 @@ internal sealed class ClockGallery : Window
     [DllImport("user32.dll")] private static extern int SetWindowRgn(nint window, nint region, bool redraw);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, uint attribute, ref uint value, int size);
 }
+
