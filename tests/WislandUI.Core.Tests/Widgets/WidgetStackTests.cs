@@ -24,6 +24,15 @@ public sealed class WidgetStackTests
     }
 
     [Fact]
+    public void RejectsWidgetsWhenContentAreaIsFull()
+    {
+        var display = new DisplayInfo("small", new(0, 0, 400, 420), new(0, 0, 400, 400), true);
+        var occupied = new WidgetPlacement("small", 0, 64, 400, 246);
+        Assert.Null(WidgetStack.TryNext(display, [occupied], 150, 120));
+        Assert.Null(WidgetStack.TryNext(display, [], 450, 120));
+    }
+
+    [Fact]
     public void ReportsUsedPhysicalMemory()
     {
         var memory = new MemoryStatus(16, 4);
@@ -32,3 +41,4 @@ public sealed class WidgetStackTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new MemoryStatus(16, 17));
     }
 }
+

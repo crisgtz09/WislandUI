@@ -183,10 +183,12 @@ public partial class App : Microsoft.UI.Xaml.Application
             var current = layout.Widget;
             var clock = await Task.Run(async () => await layout.Store.EditAsync(current, "clock", DesktopClockWidget.DefaultPlacement(primary)));
             if (clock is null) return;
-            var position = WidgetStack.Next(primary, [clock.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
-            var status = layout.Status is { } existing
-                ? await Task.Run(async () => await layout.Store.MoveAsync(existing.Id, position))
-                : await Task.Run(async () => await layout.Store.AddAsync("system.status", position));
+            var position = WidgetStack.TryNext(primary, layout.Extras.Select(item => item.Placement).Append(clock.Placement).ToArray(), SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+            var status = layout.Status;
+            if (position is not null)
+                status = layout.Status is { } existing
+                    ? await Task.Run(async () => await layout.Store.MoveAsync(existing.Id, position))
+                    : await Task.Run(async () => await layout.Store.AddAsync("system.status", position));
             layout = layout with { Widget = clock, Status = status };
             widget?.Dispose();
             widget = null;
@@ -238,7 +240,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             var monitor = WidgetViewport.Find(layout.Widget.Placement.MonitorId, layout.Displays) ?? layout.Displays.First();
             var occupied = layout.Extras.Select(item => item.Placement).Append(layout.Widget.Placement).ToList();
             if (layout.Status is { } status) occupied.Add(status.Placement);
-            var placement = WidgetStack.Next(monitor, occupied, option.Width, option.Height);
+            var placement = WidgetStack.TryNext(monitor, occupied, option.Width, option.Height)
+                ?? throw new InvalidOperationException("No hay espacio libre para este widget en la pantalla.");
             var added = await Task.Run(async () => await layout.Store.AddAsync(option.Definition.Key, placement));
             layout = layout with { Extras = layout.Extras.Append(added).ToArray() };
         }
@@ -260,7 +263,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             else
             {
                 var primary = layout.Displays.FirstOrDefault(display => display.IsPrimary) ?? layout.Displays.First();
-                var placement = WidgetStack.Next(primary, [layout.Widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+                var placement = WidgetStack.TryNext(primary, layout.Extras.Select(item => item.Placement).Append(layout.Widget.Placement).ToArray(), SystemStatusArtwork.Width, SystemStatusArtwork.Height)
+                    ?? throw new InvalidOperationException("No hay espacio libre para el widget de estado.");
                 var added = await Task.Run(async () => await layout.Store.AddAsync("system.status", placement));
                 layout = layout with { Status = added };
             }
@@ -279,7 +283,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         if (layout.Status is not { } existing) return;
         try
         {
-            var placement = WidgetStack.Next(destination, [layout.Widget.Placement], existing.Placement.Width, existing.Placement.Height);
+            var placement = WidgetStack.TryNext(destination, layout.Extras.Select(item => item.Placement).Append(layout.Widget.Placement).ToArray(), existing.Placement.Width, existing.Placement.Height)
+                ?? throw new InvalidOperationException("No hay espacio libre en esa pantalla.");
             var moved = await Task.Run(async () => await layout.Store.MoveAsync(existing.Id, placement));
             if (moved is null || tray is null) return;
             layout = layout with { Status = moved };
@@ -583,9 +588,9 @@ public partial class App : Microsoft.UI.Xaml.Application
                 var safe = new WidgetPlacement(monitor.Id, Math.Max(16, widget.Placement.X), 68, widget.Placement.Width, widget.Placement.Height);
                 widget = await layout.MoveAsync(widget.Id, safe) ?? widget;
             }
-            var placement = WidgetStack.Next(primary, [widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
-            if (status is null) status = await layout.AddAsync("system.status", placement);
-            else if (status.Placement.MonitorId == widget.Placement.MonitorId &&
+            var placement = WidgetStack.TryNext(primary, [widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+            if (status is null && placement is not null) status = await layout.AddAsync("system.status", placement);
+            else if (status is not null && placement is not null && status.Placement.MonitorId == widget.Placement.MonitorId &&
                 status.Placement.X < (long)widget.Placement.X + widget.Placement.Width &&
                 (long)status.Placement.X + status.Placement.Width > widget.Placement.X &&
                 status.Placement.Y < (long)widget.Placement.Y + widget.Placement.Height &&
@@ -603,7 +608,9 @@ public partial class App : Microsoft.UI.Xaml.Application
             foreach (var option in LiveWidgetOptions.All.Where(option => option.Kind is LiveWidgetKind.Calendar or LiveWidgetKind.Media))
             {
                 if (extras.Any(item => item.DefinitionKey == option.Definition.Key)) continue;
-                var added = await layout.AddAsync(option.Definition.Key, WidgetStack.Next(primary, occupied, option.Width, option.Height));
+                var placement = WidgetStack.TryNext(primary, occupied, option.Width, option.Height);
+                if (placement is null) continue;
+                var added = await layout.AddAsync(option.Definition.Key, placement);
                 extras.Add(added); occupied.Add(added.Placement);
             }
             Directory.CreateDirectory(directory);
