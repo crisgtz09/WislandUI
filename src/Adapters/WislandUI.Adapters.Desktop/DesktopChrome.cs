@@ -27,7 +27,11 @@ public sealed class DesktopChrome : IDisposable
     private MediaSessionState? media;
     private readonly UISettings theme = new();
     private int ticks;
-    private bool? wasVisible;
+    private bool? barVisible;
+    private bool? dockVisible;
+    private long barRevealUntil;
+    private long dockRevealUntil;
+    private readonly System.Windows.Forms.Timer visibilityTimer = new() { Interval = 100 };
 
     public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery, Action<int, int> openOrganizer, Action toggleMedia)
     {
@@ -40,11 +44,11 @@ public sealed class DesktopChrome : IDisposable
         apps = DiscoverApps();
         var work = display.WorkArea;
         int pad = Px(10);
-        int barWidth = Math.Max(1, work.Width - 2 * pad);
-        int barHeight = Px(38);
-        bar = new ChromeWindow(new Rectangle(work.X + pad, work.Y + pad, barWidth, barHeight),
-            Px(17), "WislandUI - Barra superior", DrawBar, BarClick);
-        int dockWidth = Math.Min(barWidth, Px(24 + apps.Count * 60));
+        int barWidth = Math.Max(1, display.Bounds.Width);
+        int barHeight = Px(44);
+        bar = new ChromeWindow(new Rectangle(display.Bounds.X, display.Bounds.Y, barWidth, barHeight),
+            0, "WislandUI - Barra superior", DrawBar, BarClick);
+        int dockWidth = Math.Min(work.Width, Px(24 + apps.Count * 60));
         int dockHeight = Px(70);
         dock = new ChromeWindow(new Rectangle(work.X + (work.Width - dockWidth) / 2,
             work.Y + Math.Max(0, work.Height - dockHeight - pad), dockWidth, dockHeight),
@@ -54,6 +58,8 @@ public sealed class DesktopChrome : IDisposable
         RefreshRunning();
         bar.SetFrost(display.Bounds);
         dock.SetFrost(display.Bounds);
+        visibilityTimer.Tick += (_, _) => RefreshVisibility();
+        visibilityTimer.Start();
     }
 
     private int Px(double value) => Math.Max(1, (int)Math.Round(value * display.Scale));
@@ -62,20 +68,47 @@ public sealed class DesktopChrome : IDisposable
 
     public void Refresh()
     {
-        bool visible = IsDesktopForeground();
-        if (visible != wasVisible)
-        {
-            if (visible) { bar.Show(); dock.Show(); }
-            else { bar.Hide(); dock.Hide(); }
-            wasVisible = visible;
-        }
-        if (visible && ++runningTicks >= 5) { runningTicks = 0; RefreshRunning(); }
-        if (visible && ++ticks >= 2)
+        RefreshVisibility();
+        if (++runningTicks >= 5) { runningTicks = 0; RefreshRunning(); }
+        if (++ticks >= 2)
         {
             ticks = 0;
             bar.Invalidate();
             dock.Invalidate();
         }
+    }
+
+    private void RefreshVisibility()
+    {
+        var pointer = Cursor.Position;
+        var bounds = display.Bounds;
+        var foreground = GetForegroundWindow();
+        bool desktopVisible = IsDesktopForeground();
+        bool covers = !desktopVisible && !IsZoomed(foreground) && GetWindowRect(foreground, out var rect) &&
+            rect.Left <= bounds.X + Px(2) && rect.Right >= bounds.X + bounds.Width - Px(2) &&
+            rect.Top <= bounds.Y + Px(2) && rect.Bottom >= bounds.Y + bounds.Height - Px(2);
+        bool maximized = !desktopVisible && IsZoomed(foreground) && GetWindowRect(foreground, out rect) &&
+            rect.Left < bounds.X + bounds.Width && rect.Right > bounds.X &&
+            rect.Top < bounds.Y + bounds.Height && rect.Bottom > bounds.Y;
+        bool within = pointer.X >= bounds.X && pointer.X < bounds.X + bounds.Width &&
+            pointer.Y >= bounds.Y && pointer.Y < bounds.Y + bounds.Height;
+        long now = Environment.TickCount64;
+        if (!covers && within && (pointer.Y < bounds.Y + Px(3) || barVisible == true && bar.Bounds.Contains(pointer)))
+            barRevealUntil = now + 750;
+        if (!covers && within && (pointer.Y >= bounds.Y + bounds.Height - Px(3) || dockVisible == true && dock.Bounds.Contains(pointer)))
+            dockRevealUntil = now + 500;
+        bool barRaised = !covers && !desktopVisible && now < barRevealUntil;
+        bool dockRaised = !covers && !desktopVisible && now < dockRevealUntil;
+        ShowSurface(bar, ref barVisible, !covers && (!maximized || barRaised), barRaised);
+        ShowSurface(dock, ref dockVisible, !covers && (!maximized || dockRaised), dockRaised);
+    }
+
+    private static void ShowSurface(ChromeWindow window, ref bool? shown, bool visible, bool raised)
+    {
+        if (window.TopMost != raised) window.TopMost = raised;
+        if (shown == visible) return;
+        if (visible) window.Show(); else window.Hide();
+        shown = visible;
     }
 
     public void SetMedia(MediaSessionState? value)
@@ -95,7 +128,9 @@ public sealed class DesktopChrome : IDisposable
     private void DrawBar(Graphics g, Rectangle area, Bitmap? frost)
     {
         var material = Material(frost);
-        PaintGlass(g, area, Px(16), material, frost);
+        material.Paint(g, new RectangleF(0, 0, area.Width, area.Height), 1, frost);
+        using (var underline = new Pen(Color.FromArgb(55, material.Ink), 1))
+            g.DrawLine(underline, 0, area.Height - 1, area.Width, area.Height - 1);
         using var ink = new SolidBrush(material.Ink);
         using var font = new Font("Segoe UI Semibold", Px(13), GraphicsUnit.Pixel);
         using var detail = new Font("Segoe UI", Px(12), GraphicsUnit.Pixel);
@@ -196,7 +231,9 @@ public sealed class DesktopChrome : IDisposable
                     Math.Min(Px(14), width / 2));
                 g.FillPath(glow, tile);
             }
-            g.DrawIcon(item.Icon, new Rectangle(x, y, size, size));
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(item.Icon, new Rectangle(x, y, size, size));
             if (item.Window != IntPtr.Zero)
             {
                 using var indicator = new SolidBrush(material.Ink);
@@ -305,7 +342,7 @@ public sealed class DesktopChrome : IDisposable
             string? processName = target is not null && Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase)
                 ? Path.GetFileNameWithoutExtension(target) : null;
             if (processName is not null && entries.Any(item => StringComparer.OrdinalIgnoreCase.Equals(item.ProcessName, processName))) return;
-            entries.Add(new DockEntry(shortcut, label, processName, ReadIcon(target ?? shortcut)));
+            entries.Add(new DockEntry(shortcut, label, processName, ReadIcon(shortcut)));
         }
     }
 
@@ -348,15 +385,35 @@ public sealed class DesktopChrome : IDisposable
         return null;
     }
 
-    internal static Icon ReadIcon(string path)
+    internal static Bitmap ReadIcon(string path)
     {
-        var result = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100);
+        var result = SHGetFileInfo(path, 0, out var indexed, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x4000);
+        if (result != IntPtr.Zero)
+        {
+            foreach (int size in new[] { 4, 2 })
+            {
+                Guid iid = new("46EB5926-582E-4017-9FDF-E8998DAA0950");
+                if (SHGetImageList(size, ref iid, out var list) < 0 || list == IntPtr.Zero) continue;
+                try
+                {
+                    var table = Marshal.ReadIntPtr(list);
+                    var getIcon = Marshal.GetDelegateForFunctionPointer<GetImageListIcon>(Marshal.ReadIntPtr(table, 10 * IntPtr.Size));
+                    if (getIcon(list, indexed.IconIndex, 1, out var handle) >= 0 && handle != IntPtr.Zero)
+                    {
+                        try { return Icon.FromHandle(handle).ToBitmap(); }
+                        finally { DestroyIcon(handle); }
+                    }
+                }
+                finally { Marshal.Release(list); }
+            }
+        }
+        result = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100);
         if (result != IntPtr.Zero && info.Icon != IntPtr.Zero)
         {
-            try { return (Icon)Icon.FromHandle(info.Icon).Clone(); }
+            try { return Icon.FromHandle(info.Icon).ToBitmap(); }
             finally { DestroyIcon(info.Icon); }
         }
-        return (Icon)SystemIcons.Application.Clone();
+        return SystemIcons.Application.ToBitmap();
     }
 
     public static bool IsDesktopForeground()
@@ -372,13 +429,15 @@ public sealed class DesktopChrome : IDisposable
 
     public void Dispose()
     {
+        visibilityTimer.Stop();
+        visibilityTimer.Dispose();
         bar.Dispose();
         dockTip.Dispose();
         dock.Dispose();
         foreach (var app in apps) app.Icon.Dispose();
     }
 
-    private sealed record DockEntry(string Target, string Label, string? ProcessName, Icon Icon)
+    private sealed record DockEntry(string Target, string Label, string? ProcessName, Bitmap Icon)
     {
         public IntPtr Window { get; set; }
     }
@@ -395,6 +454,12 @@ public sealed class DesktopChrome : IDisposable
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int GetImageListIcon(IntPtr self, int index, uint flags, out IntPtr icon);
+    [DllImport("shell32.dll", EntryPoint = "SHGetImageList")] private static extern int SHGetImageList(int size, ref Guid iid, out IntPtr list);
+    [StructLayout(LayoutKind.Sequential)] private struct WindowRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out WindowRect rect);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
@@ -419,9 +484,12 @@ public sealed class DesktopChrome : IDisposable
             ShowInTaskbar = false;
             DoubleBuffered = true;
             Bounds = bounds;
-            using var region = GlassMaterial.Rounded(new RectangleF(0, 0, bounds.Width, bounds.Height),
-                Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2f));
-            Region = new Region(region);
+            if (radius > 0)
+            {
+                using var region = GlassMaterial.Rounded(new RectangleF(0, 0, bounds.Width, bounds.Height),
+                    Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2f));
+                Region = new Region(region);
+            }
             MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) click(e.Location); };
         }
 
@@ -457,7 +525,7 @@ public sealed class DesktopChrome : IDisposable
             using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format32bppPArgb);
             using (var graphics = Graphics.FromImage(bitmap))
             {
-                graphics.SetClip(Region! , CombineMode.Replace);
+                if (Region is { } region) graphics.SetClip(region, CombineMode.Replace);
                 Render(graphics, ClientRectangle);
             }
             bitmap.Save(path, ImageFormat.Png);
@@ -470,3 +538,4 @@ public sealed class DesktopChrome : IDisposable
         }
     }
 }
+
