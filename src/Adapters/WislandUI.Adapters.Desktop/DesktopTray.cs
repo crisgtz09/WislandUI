@@ -7,22 +7,24 @@ public sealed class DesktopTray : IDisposable
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu;
 
+    private readonly ToolStripMenuItem faces = new("Reloj");
     private readonly ToolStripMenuItem monitors = new("Mover a pantalla");
     private readonly Func<DisplayInfo, Task> move;
 
-    public DesktopTray(Action exit, Action<ClockFace> select, Func<DisplayInfo, Task> move)
+    public DesktopTray(Action exit, Action openGallery, Func<ClockFace, Task> select, Func<DisplayInfo, Task> move)
     {
         this.move = move;
         menu = new ContextMenuStrip();
-        var faces = new ToolStripMenuItem("Reloj");
+        menu.Items.Add("Galería y edición…", null, (_, _) => openGallery());
+
         foreach (var (label, face) in new[] { ("Digital", ClockFace.Digital), ("Analógico", ClockFace.Analog), ("Vertical", ClockFace.Vertical) })
         {
             var option = new ToolStripMenuItem(label) { Checked = face == ClockFace.Digital };
-            option.Click += (_, _) =>
+            option.Click += async (_, _) =>
             {
-                select(face);
-                foreach (ToolStripMenuItem item in faces.DropDownItems) item.Checked = item == option;
+                await select(face);
             };
+            option.Tag = face;
             faces.DropDownItems.Add(option);
         }
         menu.Items.Add(faces);
@@ -44,6 +46,11 @@ public sealed class DesktopTray : IDisposable
         menu.Opening += (_, _) => invocation = Cursor.Position;
         item.Click += (_, _) => open(invocation.X, invocation.Y);
         menu.Items.Insert(0, item);
+    }
+
+    public void SetFace(ClockFace face)
+    {
+        foreach (ToolStripMenuItem item in faces.DropDownItems) item.Checked = Equals(item.Tag, face);
     }
 
     public void SetDisplays(IReadOnlyList<DisplayInfo> displays, string preferredId)
