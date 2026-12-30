@@ -79,7 +79,9 @@ try {
     if (-not (Test-Path $capture)) { throw 'Gallery visual render missing.' }
     Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/widget-gallery.png')
     foreach ($name in @('Digital','Grande','Analógico','Pequeño','Vertical','Mediano','Digital')) {
-        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+        $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+        $byButton = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+        $condition = [System.Windows.Automation.AndCondition]::new($byName, $byButton)
         $action = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
         if (-not $action) { throw "Clock editor action missing: $name" }
         $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
