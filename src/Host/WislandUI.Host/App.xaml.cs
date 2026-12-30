@@ -130,6 +130,7 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (Environment.GetCommandLineArgs().Contains("--control-center", StringComparer.OrdinalIgnoreCase))
                 OpenControlCenter(layout.Displays[0].WorkArea.X, layout.Displays[0].WorkArea.Y);
             if (Environment.GetCommandLineArgs().Contains("--gallery", StringComparer.OrdinalIgnoreCase)) OpenGallery();
+            if (commandLine.Contains("--organizer", StringComparer.OrdinalIgnoreCase)) OpenOrganizer(layout.Displays[0].Bounds.X, layout.Displays[0].Bounds.Y);
         }
         catch (Exception exception)
         {
@@ -454,15 +455,16 @@ public partial class App : Microsoft.UI.Xaml.Application
                 var displays = LayoutDisplays();
                 if (!layout.Displays.SequenceEqual(displays))
                 {
-                    gallery?.Close();
+                    bool topologyChanged = displays.Count != chrome.Count || displays.Any(display => !chrome.Any(surface => surface.MatchesDisplay(display)));
                     widget?.Dispose();
                     widget = null;
-                    ClosePanels();
-                    organizer?.Dispose();
-                    organizer = null;
                     layout = layout with { Displays = displays };
-                    if (displays.Count != chrome.Count || displays.Any(display => !chrome.Any(surface => surface.MatchesDisplay(display))))
+                    if (topologyChanged)
                     {
+                        gallery?.Close();
+                        ClosePanels();
+                        organizer?.Dispose();
+                        organizer = null;
                         CloseChrome();
                         displays = desktop.GetDisplays();
                         RebuildChrome(displays);
@@ -472,7 +474,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     RebuildStatus();
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
                     UpdateStatusTray();
-                    if (automaticProfile) OpenDefaultControlCenter();
+                    if (topologyChanged && automaticProfile) OpenDefaultControlCenter();
                 }
             }
 

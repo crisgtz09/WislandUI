@@ -51,6 +51,10 @@ try {
     } while ([DateTime]::UtcNow -lt $deadline)
     if (-not $done) { throw 'Gallery action was unavailable.' }
     $galleryBounds = $window.Current.BoundingRectangle
+    foreach ($name in @('Batería — Añadir','Memoria — Añadir','Calendario — Quitar','Reproducción — Quitar')) {
+        $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+        if (-not $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)) { throw "Widget catalog item missing: $name" }
+    }
     $dock = $null
     $deadline = [datetime]::UtcNow.AddSeconds(10)
     do {

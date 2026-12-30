@@ -29,6 +29,9 @@ jobs:
         run: |
           if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.exe)) { throw 'Preview executable not found' }
           if (-not (Test-Path artifacts/wislandui-win-x64/WislandUI.pri)) { throw 'Application resource index not found' }
+      - name: Verify reserved work area around existing maximized window
+        shell: pwsh
+        run: ./scripts/Test-AppBarReservation.ps1 -Directory artifacts/wislandui-win-x64
       - name: Verify desktop integration
         shell: pwsh
         run: ./scripts/Test-DesktopPreview.ps1 -Directory artifacts/wislandui-win-x64
