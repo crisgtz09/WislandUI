@@ -1,0 +1,274 @@
+using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Runtime.InteropServices;
+using System.Text;
+using Windows.UI.ViewManagement;
+using WislandUI.Application.Ports.Inbound;
+using WislandUI.Domain.Desktop;
+
+namespace WislandUI.Adapters.Desktop;
+
+public sealed class DesktopChrome : IDisposable
+{
+    private readonly ChromeWindow bar;
+    private readonly ChromeWindow dock;
+    private readonly IDesktopInfo desktop;
+    private readonly List<DockEntry> apps;
+    private readonly DisplayInfo display;
+    private readonly Action<int, int> openControls;
+    private readonly Action openGallery;
+    private readonly UISettings theme = new();
+    private int ticks;
+    private bool? wasVisible;
+
+    public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery)
+    {
+        this.display = display;
+        this.desktop = desktop;
+        this.openControls = openControls;
+        this.openGallery = openGallery;
+        apps = DiscoverApps();
+        var work = display.WorkArea;
+        int pad = Px(10);
+        int barWidth = Math.Max(1, work.Width - 2 * pad);
+        int barHeight = Px(38);
+        bar = new ChromeWindow(new Rectangle(work.X + pad, work.Y + pad, barWidth, barHeight),
+            Px(17), DrawBar, BarClick);
+        int dockWidth = Math.Min(barWidth, Px(24 + apps.Count * 60));
+        int dockHeight = Px(68);
+        dock = new ChromeWindow(new Rectangle(work.X + (work.Width - dockWidth) / 2,
+            work.Y + Math.Max(0, work.Height - dockHeight - pad), dockWidth, dockHeight),
+            Px(24), DrawDock, DockClick);
+        bar.SetFrost(display.Bounds);
+        dock.SetFrost(display.Bounds);
+    }
+
+    private int Px(double value) => Math.Max(1, (int)Math.Round(value * display.Scale));
+    private GlassMaterial Material(Bitmap? frost) => new(theme.GetColorValue(UIColorType.Background).G > 127,
+        frost is null ? (byte)240 : (byte)148);
+
+    public void Refresh()
+    {
+        bool visible = IsDesktopActive();
+        if (visible != wasVisible)
+        {
+            if (visible) { bar.Show(); dock.Show(); }
+            else { bar.Hide(); dock.Hide(); }
+            wasVisible = visible;
+        }
+        if (visible && ++ticks >= 2)
+        {
+            ticks = 0;
+            bar.Invalidate();
+            dock.Invalidate();
+        }
+    }
+
+    public void Capture(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        bar.RenderTo(Path.Combine(directory, "top-bar.png"));
+        dock.RenderTo(Path.Combine(directory, "dock.png"));
+    }
+
+    private void DrawBar(Graphics g, Rectangle area, Bitmap? frost)
+    {
+        var material = Material(frost);
+        material.Paint(g, new RectangleF(1, 1, area.Width - 2, area.Height - 2), Px(16), frost);
+        using var ink = new SolidBrush(material.Ink);
+        using var font = new Font("Segoe UI Semibold", Px(13), GraphicsUnit.Pixel);
+        using var detail = new Font("Segoe UI", Px(12), GraphicsUnit.Pixel);
+        using var center = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        using var right = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        using var left = new StringFormat { LineAlignment = StringAlignment.Center };
+        if (area.Width > Px(420))
+        {
+            g.DrawString("WislandUI", font, ink, new RectangleF(Px(14), 0, Px(95), area.Height), left);
+            g.DrawString("Widgets", detail, ink, new RectangleF(Px(112), 0, Px(82), area.Height), center);
+        }
+        BatteryStatus? battery = null;
+        try { battery = desktop.GetBatteryStatus(); }
+        catch (System.ComponentModel.Win32Exception) { }
+        string status = battery?.IsPresent == true && battery.Percentage is int v ? $"{v}%   ·   " : "";
+        status += desktop.GetLocalTime().ToString("HH:mm");
+        g.DrawString(status, font, ink, new RectangleF(Math.Max(0, area.Width - Px(290)), 0,
+            Math.Min(area.Width, Px(156)), area.Height), right);
+        using var highlight = new SolidBrush(Color.FromArgb(28, material.Ink));
+        using var pill = GlassMaterial.Rounded(new RectangleF(area.Width - Px(124), Px(5), Px(114), area.Height - Px(10)), Px(12));
+        g.FillPath(highlight, pill);
+        g.DrawString("Controles", font, ink, new RectangleF(area.Width - Px(124), 0, Px(114), area.Height), center);
+    }
+
+    private void BarClick(Point point)
+    {
+        if (point.X >= bar.ClientSize.Width - Px(130))
+            openControls(display.Bounds.X + display.Bounds.Width - 1, display.WorkArea.Y);
+        else if (point.X < Px(205)) openGallery();
+    }
+
+    private void DrawDock(Graphics g, Rectangle area, Bitmap? frost)
+    {
+        var material = Material(frost);
+        material.Paint(g, new RectangleF(1, 1, area.Width - 2, area.Height - 2), Px(23), frost);
+        float slot = (area.Width - Px(16)) / (float)apps.Count;
+        for (int i = 0; i < apps.Count; i++)
+        {
+            var item = apps[i];
+            float mid = Px(8) + slot * (i + .5f);
+            int size = Math.Max(1, Math.Min(Px(44), (int)slot - Px(6)));
+            int x = (int)(mid - size / 2f);
+            int y = (area.Height - size) / 2;
+            g.DrawIcon(item.Icon, new Rectangle(x, y, size, size));
+        }
+    }
+
+    private void DockClick(Point point)
+    {
+        float slot = (dock.ClientSize.Width - Px(16)) / (float)apps.Count;
+        if (slot <= 0) return;
+        int index = (int)Math.Floor((point.X - Px(8)) / slot);
+        if (index < 0 || index >= apps.Count) return;
+        try { Process.Start(new ProcessStartInfo(apps[index].Target) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private static List<DockEntry> DiscoverApps()
+    {
+        var entries = new List<DockEntry>();
+        var explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        entries.Add(new DockEntry(explorer, ReadIcon(explorer)));
+        var taskManager = Path.Combine(Environment.SystemDirectory, "Taskmgr.exe");
+        if (File.Exists(taskManager)) entries.Add(new DockEntry(taskManager, ReadIcon(taskManager)));
+        string[] preferred = ["Microsoft Edge", "Google Chrome", "Firefox", "Windows Terminal", "Visual Studio Code", "Calculadora", "Calculator", "Bloc de notas", "Notepad"];
+        var shortcuts = new List<string>();
+        foreach (var folder in new[] { Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms })
+        {
+            string root = Environment.GetFolderPath(folder);
+            if (!Directory.Exists(root)) continue;
+            try { shortcuts.AddRange(Directory.EnumerateFiles(root, "*.lnk", new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        foreach (string name in preferred)
+        {
+            var match = shortcuts.FirstOrDefault(path => Path.GetFileNameWithoutExtension(path).Equals(name, StringComparison.OrdinalIgnoreCase));
+            if (match is not null && !entries.Any(entry => entry.Target == match))
+                entries.Add(new DockEntry(match, ReadIcon(match)));
+            if (entries.Count == 7) break;
+        }
+        return entries;
+    }
+
+    private static Icon ReadIcon(string path)
+    {
+        var result = SHGetFileInfo(path, 0, out var info, (uint)Marshal.SizeOf<ShellFileInfo>(), 0x100);
+        if (result != IntPtr.Zero && info.Icon != IntPtr.Zero)
+        {
+            try { return (Icon)Icon.FromHandle(info.Icon).Clone(); }
+            finally { DestroyIcon(info.Icon); }
+        }
+        return (Icon)SystemIcons.Application.Clone();
+    }
+
+    private static bool IsDesktopActive()
+    {
+        var window = GetForegroundWindow();
+        if (window == IntPtr.Zero) return false;
+        var name = new StringBuilder(128);
+        GetClassName(window, name, name.Capacity);
+        return name.ToString() is "Progman" or "WorkerW" or "SHELLDLL_DefView" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+    }
+
+    public void Dispose()
+    {
+        bar.Dispose();
+        dock.Dispose();
+        foreach (var app in apps) app.Icon.Dispose();
+    }
+
+    private sealed record DockEntry(string Target, Icon Icon);
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ShellFileInfo
+    {
+        public IntPtr Icon;
+        public int IconIndex;
+        public uint Attributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string DisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string TypeName;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr SHGetFileInfo(string path, uint attributes, out ShellFileInfo info, uint size, uint flags);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+
+    private sealed class ChromeWindow : Form
+    {
+        private readonly Action<Graphics, Rectangle, Bitmap?> paint;
+        private Bitmap? frost;
+
+        public ChromeWindow(Rectangle bounds, int radius, Action<Graphics, Rectangle, Bitmap?> paint, Action<Point> click)
+        {
+            this.paint = paint;
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
+            ShowInTaskbar = false;
+            DoubleBuffered = true;
+            Bounds = bounds;
+            using var region = GlassMaterial.Rounded(new RectangleF(0, 0, bounds.Width, bounds.Height),
+                Math.Min(radius, Math.Min(bounds.Width, bounds.Height) / 2f));
+            Region = new Region(region);
+            MouseUp += (_, e) => { if (e.Button == MouseButtons.Left) click(e.Location); };
+        }
+
+        protected override bool ShowWithoutActivation => true;
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000 | 0x00000080;
+                return cp;
+            }
+        }
+
+        public void SetFrost(PixelBounds screen)
+        {
+            frost = WallpaperFrost.Load(screen, new PixelBounds(Left, Top, Width, Height));
+        }
+
+        private void Render(Graphics graphics, Rectangle bounds)
+        {
+            using var background = new SolidBrush(Color.FromArgb(36, 37, 42));
+            graphics.FillRectangle(background, bounds);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            paint(graphics, bounds, frost);
+        }
+
+        protected override void OnPaint(PaintEventArgs e) => Render(e.Graphics, ClientRectangle);
+
+        public void RenderTo(string path)
+        {
+            using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height, PixelFormat.Format32bppPArgb);
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                graphics.SetClip(Region! , CombineMode.Replace);
+                Render(graphics, ClientRectangle);
+            }
+            bitmap.Save(path, ImageFormat.Png);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) frost?.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+}
