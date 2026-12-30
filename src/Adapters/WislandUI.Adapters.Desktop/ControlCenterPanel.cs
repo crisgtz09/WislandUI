@@ -1,4 +1,5 @@
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using Windows.Devices.Radios;
 using Windows.UI.ViewManagement;
@@ -12,8 +13,8 @@ namespace WislandUI.Adapters.Desktop;
 public sealed class ControlCenterPanel : IDisposable
 {
     private readonly PanelWindow window;
-    public ControlCenterPanel(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop)
-        => window = new(display, layouts, desktop);
+    public ControlCenterPanel(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, string? captureDirectory = null)
+        => window = new(display, layouts, desktop, audio, captureDirectory);
     public bool Closed => window.IsDisposed;
     public void Open() { window.Show(); window.Activate(); }
     public void Dispose() => window.Dispose();
@@ -23,6 +24,9 @@ public sealed class ControlCenterPanel : IDisposable
         private readonly DisplayInfo display;
         private readonly IControlLayouts layouts;
         private readonly IDesktopInfo desktop;
+        private readonly IAudioVolume audio;
+        private readonly string? captureDirectory;
+        private readonly bool light;
         private readonly Color tint;
         private readonly Color ink;
         private readonly System.Windows.Forms.Timer timer = new() { Interval = 5000 };
@@ -32,16 +36,20 @@ public sealed class ControlCenterPanel : IDisposable
         private bool busy;
         private TrackBar? brightness;
         private Label? brightnessLabel;
+        private TrackBar? volume;
+        private Label? volumeLabel;
         private string? failure;
         private int revision;
 
-        public PanelWindow(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop)
+        public PanelWindow(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, string? captureDirectory)
         {
             this.display = display;
             this.layouts = layouts;
             this.desktop = desktop;
+            this.audio = audio;
+            this.captureDirectory = captureDirectory;
             layout = layouts.Load(display.Id);
-            bool light = new UISettings().GetColorValue(UIColorType.Background).G > 127;
+            light = new UISettings().GetColorValue(UIColorType.Background).G > 127;
             tint = light ? Color.FromArgb(242, 243, 246) : Color.FromArgb(38, 39, 43);
             ink = light ? Color.FromArgb(25, 26, 29) : Color.WhiteSmoke;
             BackColor = Color.Magenta;
@@ -52,7 +60,13 @@ public sealed class ControlCenterPanel : IDisposable
             ShowInTaskbar = false;
             KeyPreview = true;
             Text = "Centro de control";
-            Shown += async (_, _) => { Rebuild(); await RefreshState(); timer.Start(); };
+            Shown += async (_, _) =>
+            {
+                Rebuild();
+                await RefreshState();
+                if (!IsDisposed && captureDirectory is not null) Capture();
+                if (!IsDisposed) timer.Start();
+            };
             timer.Tick += async (_, _) => await RefreshState();
             KeyDown += (_, args) => { if (args.KeyCode == Keys.Escape) Close(); };
         }
@@ -69,6 +83,8 @@ public sealed class ControlCenterPanel : IDisposable
                 actions.Clear();
                 brightness = null;
                 brightnessLabel = null;
+                volume = null;
+                volumeLabel = null;
                 var title = Card(12, 12, 328, 36, 18);
                 AddButton(title, editing ? "Listo" : "Editar", 202, 0, 75, 36, async () =>
                 {
@@ -82,7 +98,7 @@ public sealed class ControlCenterPanel : IDisposable
                 int column = 0, row = 0;
                 foreach (var tile in layout.Tiles)
                 {
-                    bool wide = editing || tile == ControlTile.Brightness;
+                    bool wide = editing || tile is ControlTile.Brightness or ControlTile.Volume;
                     if (wide && column != 0) { column = 0; row++; }
                     int w = wide ? 328 : 159;
                     var card = Card(12 + column * 169, 58 + row * 85, w, 75, 20);
@@ -104,6 +120,19 @@ public sealed class ControlCenterPanel : IDisposable
                         {
                             if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
                                 await WriteBrightness();
+                        };
+                    }
+                    else if (tile == ControlTile.Volume)
+                    {
+                        volumeLabel = AddLabel(card, "Sonido", 14, 0, 300, 31);
+                        volume = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None,
+                            Enabled = false, AccessibleName = "Sonido", BackColor = tint };
+                        Place(card, volume, 10, 31, 304, 38);
+                        volume.MouseUp += async (_, _) => await WriteVolume();
+                        volume.KeyUp += async (_, e) =>
+                        {
+                            if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
+                                await WriteVolume();
                         };
                     }
                     else actions[tile] = AddButton(card, NameOf(tile), 2, 2, w - 4, 71,
@@ -128,9 +157,13 @@ public sealed class ControlCenterPanel : IDisposable
                     AddLabel(card, failure, 8, 0, 312, 48);
                     height += 52;
                 }
-                ClientSize = new Size(Px(352), Px(height));
                 var work = display.WorkArea;
-                Location = new Point(work.X + Math.Max(0, work.Width - Width - Px(12)), work.Y + Px(12));
+                int top = Math.Min(Px(56), Math.Max(0, work.Height - 1));
+                AutoScroll = Px(height) > work.Height - top;
+                ClientSize = new Size(Math.Min(Px(352), work.Width), Math.Min(Px(height), work.Height - top));
+                Location = new Point(work.X + Math.Max(0, work.Width - Width - Px(12)), work.Y + top);
+                foreach (var card in Controls.OfType<GlassCard>())
+                    card.LoadFrost(display.Bounds, new PixelBounds(Left + card.Left, Top + card.Top, card.Width, card.Height));
             }
             finally { ResumeLayout(); }
         }
@@ -171,6 +204,12 @@ public sealed class ControlCenterPanel : IDisposable
                     var value = await Task.Run(() => MonitorBrightness.Read(display));
                     if (IsDisposed || version != revision) return;
                     SetBrightness(value);
+                }
+                if (volume is not null && !volume.Capture && !volume.Focused)
+                {
+                    var value = await Task.Run(audio.Read);
+                    if (IsDisposed || version != revision) return;
+                    SetVolume(value);
                 }
             }
             catch (Exception error) when (error is COMException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -219,6 +258,24 @@ public sealed class ControlCenterPanel : IDisposable
             if (!IsDisposed && version == revision) SetBrightness(result);
         }
 
+        private async Task WriteVolume()
+        {
+            if (volume is not { Enabled: true } slider) return;
+            int value = slider.Value;
+            slider.Enabled = false;
+            int version = revision;
+            var result = await Task.Run(() => audio.Write(value));
+            if (!IsDisposed && version == revision) SetVolume(result);
+        }
+
+        private void SetVolume(int? value)
+        {
+            if (volume is null || volumeLabel is null) return;
+            volume.Enabled = value.HasValue;
+            volumeLabel.Text = value.HasValue ? $"Sonido   {value} %" : "Sonido · No disponible";
+            if (value.HasValue) volume.Value = value.Value;
+        }
+
         private void SetBrightness(int? value)
         {
             if (brightness is null || brightnessLabel is null) return;
@@ -229,26 +286,17 @@ public sealed class ControlCenterPanel : IDisposable
 
         private Panel Card(int x, int y, int width, int height, int radius)
         {
-            var panel = new Panel { BackColor = tint, ForeColor = ink };
+            var panel = new GlassCard(light, Px(radius)) { BackColor = tint, ForeColor = ink };
             Place(this, panel, x, y, width, height);
-            using var path = new GraphicsPath();
-            path.AddRoundedRectangle(new RectangleF(0, 0, panel.Width, panel.Height), new SizeF(Px(radius), Px(radius)));
+            using var path = GlassMaterial.Rounded(new RectangleF(0, 0, panel.Width, panel.Height), Px(radius));
             panel.Region = new Region(path);
-            panel.Paint += (_, args) =>
-            {
-                using var edge = new Pen(Color.FromArgb(82, Color.White));
-                using var rim = new GraphicsPath();
-                rim.AddRoundedRectangle(new RectangleF(1, 1, panel.Width - 2, panel.Height - 2), new SizeF(Px(radius), Px(radius)));
-                args.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                args.Graphics.DrawPath(edge, rim);
-            };
             return panel;
         }
 
         private Button AddButton(Control parent, string text, int x, int y, int w, int h, Func<Task> click, string? name = null)
         {
             var button = new Button { Text = text, AccessibleName = name ?? text, ForeColor = ink,
-                BackColor = tint, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false };
+                BackColor = Color.Transparent, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false };
             button.FlatAppearance.BorderSize = 0;
             button.Click += async (_, _) => await click();
             Place(parent, button, x, y, w, h);
@@ -257,7 +305,7 @@ public sealed class ControlCenterPanel : IDisposable
 
         private Label AddLabel(Control parent, string text, int x, int y, int w, int h)
         {
-            var label = new Label { Text = text, ForeColor = ink, BackColor = tint, TextAlign = ContentAlignment.MiddleLeft };
+            var label = new Label { Text = text, ForeColor = ink, BackColor = Color.Transparent, TextAlign = ContentAlignment.MiddleLeft };
             Place(parent, label, x, y, w, h);
             return label;
         }
@@ -271,9 +319,44 @@ public sealed class ControlCenterPanel : IDisposable
         private static string NameOf(ControlTile tile) => tile switch
         {
             ControlTile.Wifi => "Wi-Fi", ControlTile.Bluetooth => "Bluetooth",
-            ControlTile.Brightness => "Brillo", ControlTile.Battery => "Batería",
+            ControlTile.Brightness => "Brillo", ControlTile.Battery => "Batería", ControlTile.Volume => "Sonido",
             _ => throw new ArgumentOutOfRangeException(nameof(tile))
         };
+
+        private void Capture()
+        {
+            Directory.CreateDirectory(captureDirectory!);
+            using var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
+            DrawToBitmap(bitmap, new Rectangle(0, 0, Width, Height));
+            bitmap.MakeTransparent(TransparencyKey);
+            bitmap.Save(Path.Combine(captureDirectory!, "control-center.png"), ImageFormat.Png);
+        }
+
+        private sealed class GlassCard(bool light, int radius) : Panel
+        {
+            private Bitmap? frost;
+
+            public void LoadFrost(PixelBounds screen, PixelBounds bounds)
+            {
+                frost?.Dispose();
+                frost = WallpaperFrost.Load(screen, bounds);
+                Invalidate();
+            }
+
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.Clear(BackColor);
+                var material = new GlassMaterial(light, frost is null ? (byte)230 : (byte)116);
+                material.Paint(e.Graphics, new RectangleF(1, 1, Width - 2, Height - 2), Math.Min(radius, Math.Min(Width, Height) / 2f - 1), frost);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) frost?.Dispose();
+                base.Dispose(disposing);
+            }
+        }
 
         protected override void Dispose(bool disposing)
         {

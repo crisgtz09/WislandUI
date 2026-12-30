@@ -184,7 +184,9 @@ public partial class App : Microsoft.UI.Xaml.Application
             if (!panels.TryGetValue(display.Id, out var panel) || panel.Closed)
             {
                 controlLayouts ??= new SqliteControlLayouts(Path.Combine(DataDirectory(), "layout.sqlite3"));
-                panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop);
+                string? capture = Environment.GetCommandLineArgs().Contains("--control-visual-check", StringComparer.OrdinalIgnoreCase)
+                    ? Path.Combine(DataDirectory(), "chrome-visual-check") : null;
+                panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop, new WindowsAudioVolume(), capture);
             }
             panel.Open();
         }

@@ -1,6 +1,6 @@
 namespace WislandUI.Domain.ControlCenter;
 
-public enum ControlTile { Wifi, Bluetooth, Brightness, Battery }
+public enum ControlTile { Wifi, Bluetooth, Brightness, Battery, Volume }
 
 public sealed class ControlLayout
 {
