@@ -41,6 +41,9 @@ jobs:
       - name: Open the gallery and save its layout
         shell: pwsh
         run: ./scripts/Test-WidgetGallery.ps1 -Directory artifacts/wislandui-win-x64
+      - name: Open the desktop organizer and verify its controls
+        shell: pwsh
+        run: ./scripts/Test-DesktopOrganizer.ps1 -Directory artifacts/wislandui-win-x64
       - name: Verify clean desktop recovery
         shell: pwsh
         run: ./scripts/Test-CleanDesktop.ps1 -Directory artifacts/wislandui-win-x64
@@ -48,6 +51,7 @@ jobs:
         shell: pwsh
         run: ./scripts/Test-TaskbarSession.ps1 -Directory artifacts/wislandui-win-x64
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: desktop-chrome-visuals
           path: chrome-preview/

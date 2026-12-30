@@ -14,13 +14,18 @@ namespace WislandUI.Adapters.Desktop;
 public sealed class ControlCenterPanel : IDisposable
 {
     private readonly PanelWindow window;
+    private bool openedExplicitly;
     public ControlCenterPanel(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, IMediaSessionControl media, string? captureDirectory = null)
         => window = new(display, layouts, desktop, audio, media, captureDirectory);
     public bool Closed => window.IsDisposed;
-    public void Open() { window.Show(); window.Activate(); }
+    public void Open()
+    {
+        openedExplicitly = true;
+        window.OpenInteractive();
+    }
     public void SetDesktopVisible(bool visible)
     {
-        if (window.IsDisposed || window.Visible == visible) return;
+        if (window.IsDisposed || openedExplicitly || window.Visible == visible) return;
         if (visible) window.Show(); else window.Hide();
     }
     public void Dispose() => window.Dispose();
@@ -88,7 +93,15 @@ public sealed class ControlCenterPanel : IDisposable
             KeyDown += (_, args) => { if (args.KeyCode == Keys.Escape) Close(); };
         }
 
-        protected override bool ShowWithoutActivation => true;
+        private bool interactive;
+        protected override bool ShowWithoutActivation => !interactive;
+
+        internal void OpenInteractive()
+        {
+            interactive = true;
+            Show();
+            Activate();
+        }
 
         private int Px(double dip) => Math.Max(1, (int)Math.Round(dip * display.Scale));
 
@@ -554,4 +567,5 @@ public sealed class ControlCenterPanel : IDisposable
         }
     }
 }
+
 
