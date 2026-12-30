@@ -130,7 +130,7 @@ public sealed class ControlCenterPanel : IDisposable
                     var card = Card(12 + column * 169, 58 + row * 85, w, 75, 20);
                     if (tile == ControlTile.Brightness)
                     {
-                        brightnessLabel = AddLabel(card, "Brillo", 14, 0, 300, 31);
+                        brightnessLabel = AddLabel(card, "Brillo", 14, 0, editing ? 267 : 300, 31);
                         brightness = new GlassSlider { Enabled = false, AccessibleName = "Brillo", ForeColor = ink };
                         Place(card, brightness, 10, 31, 304, 38);
                         brightness.MouseUp += async (_, _) => { if (!editing) await WriteBrightness(); };
@@ -142,7 +142,7 @@ public sealed class ControlCenterPanel : IDisposable
                     }
                     else if (tile == ControlTile.Volume)
                     {
-                        volumeLabel = AddLabel(card, "Sonido", 14, 0, 300, 31);
+                        volumeLabel = AddLabel(card, "Sonido", 14, 0, editing ? 267 : 300, 31);
                         volume = new GlassSlider { Enabled = false, AccessibleName = "Sonido", ForeColor = ink };
                         Place(card, volume, 10, 31, 304, 38);
                         volume.MouseUp += async (_, _) => { if (!editing) await WriteVolume(); };
@@ -158,14 +158,14 @@ public sealed class ControlCenterPanel : IDisposable
                         mediaTitle.AutoEllipsis = true;
                         mediaArtist = AddLabel(card, "Sin sesión activa", 12, 37, 172, 30);
                         mediaArtist.AutoEllipsis = true;
-                        mediaPrevious = AddButton(card, "⏮", 185, 12, 42, 51, () => ControlMedia(MediaCommand.Previous), "Anterior");
-                        mediaToggle = AddButton(card, "▶", 230, 12, 42, 51, () => ControlMedia(MediaCommand.TogglePlayback), "Reproducir o pausar");
-                        mediaNext = AddButton(card, "⏭", 275, 12, 42, 51, () => ControlMedia(MediaCommand.Next), "Siguiente");
+                        mediaPrevious = AddButton(card, "⏮", 185, editing ? 30 : 12, 42, editing ? 41 : 51, () => ControlMedia(MediaCommand.Previous), "Anterior");
+                        mediaToggle = AddButton(card, "▶", 230, editing ? 30 : 12, 42, editing ? 41 : 51, () => ControlMedia(MediaCommand.TogglePlayback), "Reproducir o pausar");
+                        mediaNext = AddButton(card, "⏭", 275, editing ? 30 : 12, 42, editing ? 41 : 51, () => ControlMedia(MediaCommand.Next), "Siguiente");
                         mediaPrevious.Enabled = mediaToggle.Enabled = mediaNext.Enabled = false;
                     }
                     else
                     {
-                        var button = AddButton(card, NameOf(tile), 8, 2, w - 16, 71,
+                        var button = AddButton(card, NameOf(tile), 8, 2, w - (editing ? 42 : 16), 71,
                             () => tile is ControlTile.Settings or ControlTile.FileExplorer or ControlTile.TaskManager ? Launch(tile) : ToggleRadio(tile), NameOf(tile));
                         var icon = DrawTileIcon(tile);
                         button.Image = icon;
@@ -180,13 +180,9 @@ public sealed class ControlCenterPanel : IDisposable
                     {
                         editCards[tile] = card;
                         RegisterDrag(card, tile);
-                        var remove = AddButton(card, "−", w - 29, 2, 26, 26,
+                        var remove = AddButton(card, "−", w - 33, 5, 26, 26,
                             () => Change(layout.SetVisible(tile, false)), $"Quitar {NameOf(tile)}", true);
-                        remove.BackColor = Color.FromArgb(196, 48, 61);
-                        remove.ForeColor = Color.White;
-                        using var shape = new GraphicsPath();
-                        shape.AddEllipse(0, 0, remove.Width, remove.Height);
-                        remove.Region = new Region(shape);
+                        ((GlassButton)remove).RemoveBadge = true;
                         remove.BringToFront();
                     }
                     column = wide ? 0 : (column + 1) % 2;

@@ -6,6 +6,7 @@ internal sealed class GlassButton : Button
 {
     private bool hovered;
     private bool pressed;
+    public bool RemoveBadge { get; set; }
 
     public GlassButton()
     {
@@ -24,6 +25,14 @@ internal sealed class GlassButton : Button
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var bounds = new RectangleF(1, 1, Width - 2, Height - 2);
+        if (RemoveBadge)
+        {
+            using var fill = new SolidBrush(hovered ? Color.FromArgb(223, 68, 78) : Color.FromArgb(196, 48, 61));
+            g.FillEllipse(fill, bounds);
+            using var line = new Pen(Color.White, Math.Max(1f, Width / 15f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(line, Width * .33f, Height * .5f, Width * .67f, Height * .5f);
+            return;
+        }
         float radius = Math.Min(14 * DeviceDpi / 96f, Math.Min(bounds.Width, bounds.Height) / 2f);
         using var path = GlassMaterial.Rounded(bounds, radius);
         if (Enabled && (hovered || pressed))
@@ -60,3 +69,4 @@ internal sealed class GlassButton : Button
     protected override void OnLostFocus(EventArgs e) { pressed = false; Invalidate(); base.OnLostFocus(e); }
     protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 }
+
