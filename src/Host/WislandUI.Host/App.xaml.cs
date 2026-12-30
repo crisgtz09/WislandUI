@@ -31,6 +31,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private SqliteControlLayouts? controlLayouts;
     private int topologyTicks;
     private bool recovering;
+    private bool automaticProfile;
     private ClockFace Face => ClockOptions.FromKey(layout.Widget.DefinitionKey);
     private Window? lifetimeWindow;
     private ClockGallery? gallery;
@@ -64,6 +65,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 return;
             }
 
+            automaticProfile = !commandLine.Skip(1).Any(argument => argument.StartsWith("--", StringComparison.Ordinal));
             lifetimeWindow = new Window();
             desktop = new DesktopInfoService(
                 new SystemClock(TimeProvider.System),
@@ -81,9 +83,19 @@ public partial class App : Microsoft.UI.Xaml.Application
             tray.EnableControlCenter(OpenControlCenter);
             tray.EnableOrganization(OpenOrganizer);
             tray.EnableCleanMode(ToggleCleanMode);
+            tray.EnableAutomaticLayout(RestoreAutomaticLayoutAsync);
             tray.EnableStatus(ToggleStatusAsync, MoveStatusAsync);
             UpdateStatusTray();
             RebuildChrome(layout.Displays);
+            if (automaticProfile)
+            {
+                if (!File.Exists(Path.Combine(DataDirectory(), "clean-desktop.disabled")))
+                {
+                    if (!cleanDesktop.TryEnable()) WriteLog("Automatic clean mode was not available.");
+                    tray.SetCleanMode(cleanDesktop.Enabled);
+                }
+                OpenDefaultControlCenter();
+            }
             if (commandLine.Contains("--clean-mode-check", StringComparer.OrdinalIgnoreCase))
             {
                 cleanDesktop.TryEnable();
@@ -114,9 +126,52 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void ToggleCleanMode()
     {
-        bool changed = cleanDesktop.Enabled ? cleanDesktop.TryDisable() : cleanDesktop.TryEnable();
+        bool wasEnabled = cleanDesktop.Enabled;
+        bool changed = wasEnabled ? cleanDesktop.TryDisable() : cleanDesktop.TryEnable();
         tray?.SetCleanMode(cleanDesktop.Enabled);
-        if (!changed) DesktopTray.ShowStartupError("Windows no permitió cambiar la visibilidad de los iconos. El escritorio permanece sin cambios.");
+        if (changed)
+        {
+            string preference = Path.Combine(DataDirectory(), "clean-desktop.disabled");
+            try
+            {
+                if (wasEnabled) File.WriteAllText(preference, "1");
+                else if (File.Exists(preference)) File.Delete(preference);
+            }
+            catch (IOException error) { WriteLog(error.Message); }
+            catch (UnauthorizedAccessException error) { WriteLog(error.Message); }
+        }
+        else DesktopTray.ShowStartupError("Windows no permitió cambiar la visibilidad de los iconos. El escritorio permanece sin cambios.");
+    }
+
+    private async Task RestoreAutomaticLayoutAsync()
+    {
+        try
+        {
+            gallery?.Close();
+            var primary = layout.Displays.FirstOrDefault(d => d.IsPrimary) ?? layout.Displays.First();
+            var current = layout.Widget;
+            var clock = await Task.Run(async () => await layout.Store.EditAsync(current, "clock", DesktopClockWidget.DefaultPlacement(primary)));
+            if (clock is null) return;
+            var position = WidgetStack.Next(primary, [clock.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+            var status = layout.Status is { } existing
+                ? await Task.Run(async () => await layout.Store.MoveAsync(existing.Id, position))
+                : await Task.Run(async () => await layout.Store.AddAsync("system.status", position));
+            layout = layout with { Widget = clock, Status = status };
+            widget?.Dispose();
+            widget = null;
+            tray?.SetFace(Face);
+            tray?.SetDisplays(layout.Displays, clock.Placement.MonitorId);
+            RebuildStatus();
+            UpdateStatusTray();
+            OpenDefaultControlCenter();
+        }
+        catch (Exception error) { WriteLog(error.ToString()); DesktopTray.ShowStartupError("No se pudo restaurar el diseño automático."); }
+    }
+
+    private void OpenDefaultControlCenter()
+    {
+        var display = layout.Displays.FirstOrDefault(d => d.IsPrimary) ?? layout.Displays.First();
+        ShowControlCenter(display.Bounds.X, display.Bounds.Y, false);
     }
 
     private void RebuildStatus()
@@ -222,7 +277,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         organizer.Activate();
     }
 
-    private void OpenControlCenter(int x, int y)
+    private void OpenControlCenter(int x, int y) => ShowControlCenter(x, y, true);
+
+    private void ShowControlCenter(int x, int y, bool activate)
     {
         try
         {
@@ -237,7 +294,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     ? Path.Combine(DataDirectory(), "chrome-visual-check") : null;
                 panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop, new WindowsAudioVolume(), media, capture);
             }
-            panel.Open();
+            if (activate) panel.Open(); else panel.SetDesktopVisible(DesktopChrome.IsDesktopForeground());
         }
         catch (Exception exception)
         {
@@ -320,6 +377,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             cleanDesktop.Refresh();
             if (wasClean != cleanDesktop.Enabled) tray?.SetCleanMode(cleanDesktop.Enabled);
             foreach (var surface in chrome) surface.Refresh();
+            bool desktopVisible = DesktopChrome.IsDesktopForeground();
+            foreach (var panel in panels.Values) panel.SetDesktopVisible(desktopVisible);
             if (++topologyTicks >= 5 || (gallery is null && widget is null))
             {
                 topologyTicks = 0;
@@ -337,6 +396,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     RebuildStatus();
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
                     UpdateStatusTray();
+                    if (automaticProfile) OpenDefaultControlCenter();
                 }
             }
 
@@ -432,14 +492,23 @@ public partial class App : Microsoft.UI.Xaml.Application
             widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(clockDisplay)) ?? widget;
 
         var status = widgets.FirstOrDefault(instance => instance.DefinitionKey == "system.status");
-        string initialized = Path.Combine(directory, "system-widget.initialized");
+        string initialized = Path.Combine(directory, "desktop-profile-v3.initialized");
         if (!File.Exists(initialized))
         {
-            if (status is null)
+            if (widget.Placement.Y < DesktopSurfaceLayout.TopInset)
             {
-                var placement = WidgetStack.Next(primary, [widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
-                status = await layout.AddAsync("system.status", placement);
+                var monitor = WidgetViewport.Find(widget.Placement.MonitorId, displays) ?? primary;
+                var safe = new WidgetPlacement(monitor.Id, Math.Max(16, widget.Placement.X), 68, widget.Placement.Width, widget.Placement.Height);
+                widget = await layout.MoveAsync(widget.Id, safe) ?? widget;
             }
+            var placement = WidgetStack.Next(primary, [widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+            if (status is null) status = await layout.AddAsync("system.status", placement);
+            else if (status.Placement.MonitorId == widget.Placement.MonitorId &&
+                status.Placement.X < (long)widget.Placement.X + widget.Placement.Width &&
+                (long)status.Placement.X + status.Placement.Width > widget.Placement.X &&
+                status.Placement.Y < (long)widget.Placement.Y + widget.Placement.Height &&
+                (long)status.Placement.Y + status.Placement.Height > widget.Placement.Y)
+                status = await layout.MoveAsync(status.Id, placement) ?? status;
             Directory.CreateDirectory(directory);
             File.WriteAllText(initialized, "1");
         }

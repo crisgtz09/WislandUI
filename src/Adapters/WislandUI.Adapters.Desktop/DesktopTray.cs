@@ -74,6 +74,18 @@ public sealed class DesktopTray : IDisposable
         clean.Text = enabled ? "Restaurar iconos del escritorio" : "Modo limpio (ocultar iconos)";
     }
 
+    public void EnableAutomaticLayout(Func<Task> restore)
+    {
+        var item = new ToolStripMenuItem("Restaurar diseño automático");
+        item.Click += async (_, _) =>
+        {
+            item.Enabled = false;
+            try { await restore(); }
+            finally { if (!item.IsDisposed) item.Enabled = true; }
+        };
+        menu.Items.Insert(2, item);
+    }
+
     public void EnableStatus(Func<Task> toggle, Func<DisplayInfo, Task> move)
     {
         moveStatus = move;
