@@ -60,6 +60,11 @@ public sealed class SystemStatusWidget : IDisposable
     public void Capture(string directory)
     {
         Directory.CreateDirectory(directory);
+        if (!loaded)
+        {
+            frost = wallpaper.GetAwaiter().GetResult();
+            loaded = true;
+        }
         using var bitmap = surface.CreateBitmap();
         SystemStatusArtwork.Draw(bitmap, data, light, frost);
         bitmap.Save(Path.Combine(directory, "system-status.png"), ImageFormat.Png);
