@@ -30,9 +30,10 @@ public static class DesktopPreviewProbe
         GetClassName(window, text, text.Capacity);
         return text.ToString();
     }
-    public static IntPtr Find(int processId)
+    public static IntPtr Find(int processId) => FindAll(processId)[0];
+    public static IntPtr[] FindAll(int processId)
     {
-        IntPtr found = IntPtr.Zero;
+        var found = new System.Collections.Generic.List<IntPtr>();
         EnumWindows((root, _) => {
             if (ClassName(root) != "Progman" && ClassName(root) != "WorkerW") return true;
             EnumChildWindows(root, (child, __) => {
@@ -46,14 +47,13 @@ public static class DesktopPreviewProbe
                     (style & 0x40000000) != 0 && (extended & expected) == expected &&
                     (extended & 0x00040000) == 0)
                 {
-                    found = child;
-                    return false;
+                    found.Add(child);
                 }
                 return true;
             }, IntPtr.Zero);
-            return found == IntPtr.Zero;
+            return true;
         }, IntPtr.Zero);
-        return found;
+        return found.Count == 0 ? new[] { IntPtr.Zero } : found.ToArray();
     }
     public static Rect Bounds(IntPtr window)
     {
@@ -65,7 +65,7 @@ public static class DesktopPreviewProbe
 
 $folder = (Resolve-Path $Directory).Path
 $preview = Join-Path $env:LOCALAPPDATA 'WislandUI\chrome-visual-check'
-foreach ($name in @('top-bar.png', 'dock.png')) {
+foreach ($name in @('top-bar.png', 'dock.png', 'system-status.png')) {
     $old = Join-Path $preview $name
     if (Test-Path $old) { Remove-Item -LiteralPath $old }
 }
@@ -84,9 +84,11 @@ try {
     if ($process.HasExited -or [DesktopPreviewProbe]::Find($process.Id) -eq [IntPtr]::Zero) {
         throw 'Desktop widget did not remain attached'
     }
+    $widgets = [DesktopPreviewProbe]::FindAll($process.Id)
+    if ($widgets.Count -lt 2) { throw 'The clock and system status must remain independently attached' }
     if ($process.MainWindowHandle -ne [IntPtr]::Zero -and -not [DesktopPreviewProbe]::IsToolWindow($process.MainWindowHandle)) { throw 'Preview exposes a taskbar application window' }
     $output = New-Item -ItemType Directory -Force 'chrome-preview'
-    foreach ($name in @('top-bar.png', 'dock.png')) {
+    foreach ($name in @('top-bar.png', 'dock.png', 'system-status.png')) {
         $file = Join-Path $preview $name
         if (-not (Test-Path $file)) { throw "Desktop chrome render missing: $name" }
         Copy-Item -LiteralPath $file -Destination $output.FullName

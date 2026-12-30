@@ -9,6 +9,10 @@ public sealed class DesktopTray : IDisposable
 
     private readonly ToolStripMenuItem faces = new("Reloj");
     private readonly ToolStripMenuItem monitors = new("Mover a pantalla");
+    private readonly ToolStripMenuItem status = new("Estado del sistema");
+    private readonly ToolStripMenuItem statusToggle = new("Mostrar widget");
+    private readonly ToolStripMenuItem statusMonitors = new("Mover a pantalla");
+    private Func<DisplayInfo, Task>? moveStatus;
     private readonly Func<DisplayInfo, Task> move;
 
     public DesktopTray(Action exit, Action openGallery, Func<ClockFace, Task> select, Func<DisplayInfo, Task> move)
@@ -55,6 +59,47 @@ public sealed class DesktopTray : IDisposable
         menu.Opening += (_, _) => invocation = Cursor.Position;
         item.Click += (_, _) => open(invocation.X, invocation.Y);
         menu.Items.Insert(1, item);
+    }
+
+    public void EnableStatus(Func<Task> toggle, Func<DisplayInfo, Task> move)
+    {
+        moveStatus = move;
+        statusToggle.Click += async (_, _) =>
+        {
+            status.Enabled = false;
+            try { await toggle(); }
+            finally { if (!status.IsDisposed) status.Enabled = true; }
+        };
+        status.DropDownItems.Add(statusToggle);
+        status.DropDownItems.Add(statusMonitors);
+        menu.Items.Insert(2, status);
+    }
+
+    public void SetStatus(string? monitorId, IReadOnlyList<DisplayInfo> displays)
+    {
+        statusToggle.Checked = monitorId is not null;
+        statusToggle.Text = monitorId is null ? "Mostrar widget" : "Ocultar widget";
+        statusMonitors.Enabled = monitorId is not null;
+        while (statusMonitors.DropDownItems.Count > 0)
+        {
+            var previous = statusMonitors.DropDownItems[0];
+            statusMonitors.DropDownItems.RemoveAt(0);
+            previous.Dispose();
+        }
+        foreach (var display in displays)
+        {
+            var entry = new ToolStripMenuItem(display.DeviceName.Split('\\').Last()) {
+                Checked = monitorId == display.Id
+            };
+            entry.Click += async (_, _) =>
+            {
+                if (entry.Checked || moveStatus is null) return;
+                status.Enabled = false;
+                try { await moveStatus(display); }
+                finally { if (!status.IsDisposed) status.Enabled = true; }
+            };
+            statusMonitors.DropDownItems.Add(entry);
+        }
     }
 
     public void SetFace(ClockFace face)

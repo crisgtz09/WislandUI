@@ -15,6 +15,8 @@ namespace WislandUI.Host;
 public partial class App : Microsoft.UI.Xaml.Application
 {
     private DesktopClockWidget? widget;
+    private SystemStatusWidget? statusWidget;
+    private ISystemStatus systemStatus = null!;
     private DesktopOrganizer? organizer;
     private readonly List<DesktopChrome> chrome = [];
     private IDesktopInfo desktop = null!;
@@ -55,17 +57,25 @@ public partial class App : Microsoft.UI.Xaml.Application
                 new WindowsBatteryStatusReader(),
                 new WindowsDisplayTopology());
 
+            systemStatus = new SystemStatusService(desktop, new WindowsMemoryStatusReader());
             layout = await Task.Run(() => LoadLayoutAsync(desktop));
             widget = new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
             widget.Refresh();
+            RebuildStatus();
             tray = new DesktopTray(Stop, OpenGallery, SelectFaceAsync, MoveClockAsync);
             tray.SetFace(Face);
             tray.SetDisplays(layout.Displays, layout.Widget.Placement.MonitorId);
             tray.EnableControlCenter(OpenControlCenter);
             tray.EnableOrganization(OpenOrganizer);
+            tray.EnableStatus(ToggleStatusAsync, MoveStatusAsync);
+            UpdateStatusTray();
             RebuildChrome(layout.Displays);
             if (Environment.GetCommandLineArgs().Contains("--chrome-visual-check", StringComparer.OrdinalIgnoreCase))
-                chrome.First().Capture(Path.Combine(DataDirectory(), "chrome-visual-check"));
+            {
+                var capture = Path.Combine(DataDirectory(), "chrome-visual-check");
+                chrome.First().Capture(capture);
+                statusWidget?.Capture(capture);
+            }
             timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
             timer.Interval = TimeSpan.FromSeconds(1);
             timer.Tick += OnTick;
@@ -80,6 +90,62 @@ public partial class App : Microsoft.UI.Xaml.Application
             WriteLog(exception.ToString());
             DesktopTray.ShowStartupError("No se pudo iniciar el widget de escritorio. Consulta %LOCALAPPDATA%\\WislandUI\\startup.log.");
             Stop();
+        }
+    }
+
+    private void RebuildStatus()
+    {
+        statusWidget?.Dispose();
+        statusWidget = null;
+        if (layout.Status is not { } instance) return;
+        statusWidget = new SystemStatusWidget(systemStatus, instance.Placement, layout.Displays);
+        statusWidget.Refresh();
+    }
+
+    private void UpdateStatusTray() => tray?.SetStatus(layout.Status?.Placement.MonitorId, layout.Displays);
+
+    private async Task ToggleStatusAsync()
+    {
+        try
+        {
+            if (layout.Status is { } existing)
+            {
+                if (await Task.Run(async () => await layout.Store.RemoveAsync(existing.Id)))
+                    layout = layout with { Status = null };
+            }
+            else
+            {
+                var primary = layout.Displays.FirstOrDefault(display => display.IsPrimary) ?? layout.Displays.First();
+                var placement = WidgetStack.Next(primary, [layout.Widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+                var added = await Task.Run(async () => await layout.Store.AddAsync("system.status", placement));
+                layout = layout with { Status = added };
+            }
+            RebuildStatus();
+            UpdateStatusTray();
+        }
+        catch (Exception exception)
+        {
+            WriteLog(exception.ToString());
+            DesktopTray.ShowStartupError("No se pudo actualizar el widget de estado.");
+        }
+    }
+
+    private async Task MoveStatusAsync(DisplayInfo destination)
+    {
+        if (layout.Status is not { } existing) return;
+        try
+        {
+            var placement = WidgetStack.Next(destination, [layout.Widget.Placement], existing.Placement.Width, existing.Placement.Height);
+            var moved = await Task.Run(async () => await layout.Store.MoveAsync(existing.Id, placement));
+            if (moved is null || tray is null) return;
+            layout = layout with { Status = moved };
+            RebuildStatus();
+            UpdateStatusTray();
+        }
+        catch (Exception exception)
+        {
+            WriteLog(exception.ToString());
+            DesktopTray.ShowStartupError("No se pudo mover el widget de estado.");
         }
     }
 
@@ -199,29 +265,33 @@ public partial class App : Microsoft.UI.Xaml.Application
         try
         {
             foreach (var surface in chrome) surface.Refresh();
-            if (gallery is not null) return;
-            if (widget is null || ++topologyTicks >= 5)
+            if (++topologyTicks >= 5 || (gallery is null && widget is null))
             {
                 topologyTicks = 0;
                 var displays = desktop.GetDisplays();
-                if (widget is null || !layout.Displays.SequenceEqual(displays))
+                if (!layout.Displays.SequenceEqual(displays))
                 {
+                    gallery?.Close();
                     widget?.Dispose();
                     widget = null;
-                    if (!layout.Displays.SequenceEqual(displays))
-                    {
-                        ClosePanels();
-                        organizer?.Dispose();
-                        organizer = null;
-                        RebuildChrome(displays);
-                    }
+                    ClosePanels();
+                    organizer?.Dispose();
+                    organizer = null;
                     layout = layout with { Displays = displays };
+                    RebuildChrome(displays);
+                    RebuildStatus();
                     tray?.SetDisplays(displays, layout.Widget.Placement.MonitorId);
-                    widget = new DesktopClockWidget(desktop, layout.Widget.Placement, displays, Face);
+                    UpdateStatusTray();
                 }
             }
 
-            widget.Refresh();
+            if (layout.Status is not null && statusWidget is null) RebuildStatus();
+            statusWidget?.Refresh();
+            if (gallery is null)
+            {
+                widget ??= new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face);
+                widget.Refresh();
+            }
             if (recovering) WriteLog("Desktop clock restored.");
             recovering = false;
         }
@@ -229,6 +299,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         {
             widget?.Dispose();
             widget = null;
+            statusWidget?.Dispose();
+            statusWidget = null;
             if (!recovering) WriteLog(exception.ToString());
             recovering = true;
         }
@@ -251,6 +323,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         gallery?.Close();
         tray?.Dispose();
         tray = null;
+        statusWidget?.Dispose();
+        statusWidget = null;
         widget?.Dispose();
         widget = null;
         if (ownsInstance) instance?.ReleaseMutex();
@@ -272,7 +346,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         }
 
         string directory = DataDirectory();
-        var catalog = new InMemoryWidgetCatalog(ClockOptions.All.Select(option => option.Definition));
+        var catalog = new InMemoryWidgetCatalog(ClockOptions.All.Select(option => option.Definition).Append(new WidgetDefinition("system.status", 220, 100)));
         IWidgetLayout layout = new WidgetLayoutService(catalog, new SqliteWidgetLayoutStore(Path.Combine(directory, "layout.sqlite3")));
 
         var widgets = await layout.ListAsync();
@@ -285,8 +359,8 @@ public partial class App : Microsoft.UI.Xaml.Application
                  { Y: 24, Width: 260, Height: 152 })
         {
             var display = WidgetViewport.Find(widget.Placement.MonitorId, displays);
-            if (display is null) return new StartupLayout(widget, displays, layout);
-            widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(display)) ?? widget;
+            if (display is not null)
+                widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(display)) ?? widget;
         }
         else if (WidgetViewport.Find(widget.Placement.MonitorId, displays) is { } connected &&
                  connected.Id != widget.Placement.MonitorId)
@@ -296,7 +370,24 @@ public partial class App : Microsoft.UI.Xaml.Application
             widget = await layout.MoveAsync(widget.Id, migrated) ?? widget;
         }
 
-        return new StartupLayout(widget, displays, layout);
+        var clockDisplay = WidgetViewport.Find(widget.Placement.MonitorId, displays);
+        if (clockDisplay is not null && widget.Placement is { Y: 24, Width: 328, Height: 120 } oldClock &&
+            oldClock.X == Math.Max(0, (int)Math.Floor(clockDisplay.WorkArea.Width / clockDisplay.Scale) - 352))
+            widget = await layout.MoveAsync(widget.Id, DesktopClockWidget.DefaultPlacement(clockDisplay)) ?? widget;
+
+        var status = widgets.FirstOrDefault(instance => instance.DefinitionKey == "system.status");
+        string initialized = Path.Combine(directory, "system-widget.initialized");
+        if (!File.Exists(initialized))
+        {
+            if (status is null)
+            {
+                var placement = WidgetStack.Next(primary, [widget.Placement], SystemStatusArtwork.Width, SystemStatusArtwork.Height);
+                status = await layout.AddAsync("system.status", placement);
+            }
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(initialized, "1");
+        }
+        return new StartupLayout(widget, status, displays, layout);
     }
 
     private static string DataDirectory()
@@ -321,5 +412,5 @@ public partial class App : Microsoft.UI.Xaml.Application
         catch (UnauthorizedAccessException) { }
     }
 
-    private sealed record StartupLayout(WidgetInstance Widget, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
+    private sealed record StartupLayout(WidgetInstance Widget, WidgetInstance? Status, IReadOnlyList<DisplayInfo> Displays, IWidgetLayout Store);
 }
