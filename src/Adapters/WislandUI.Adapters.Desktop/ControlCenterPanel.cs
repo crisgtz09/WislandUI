@@ -226,7 +226,7 @@ public sealed class ControlCenterPanel : IDisposable
             {
                 foreach (var (tile, button) in actions.ToArray())
                 {
-                    if (tile is ControlTile.Settings or ControlTile.FileExplorer) continue;
+                    if (tile is ControlTile.Settings or ControlTile.FileExplorer or ControlTile.TaskManager) continue;
                     if (tile == ControlTile.Battery)
                     {
                         var value = desktop.GetBatteryStatus();
