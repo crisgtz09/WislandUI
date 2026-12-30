@@ -14,8 +14,8 @@ namespace WislandUI.Adapters.Desktop;
 public sealed class ControlCenterPanel : IDisposable
 {
     private readonly PanelWindow window;
-    public ControlCenterPanel(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, string? captureDirectory = null)
-        => window = new(display, layouts, desktop, audio, captureDirectory);
+    public ControlCenterPanel(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, IMediaSessionControl media, string? captureDirectory = null)
+        => window = new(display, layouts, desktop, audio, media, captureDirectory);
     public bool Closed => window.IsDisposed;
     public void Open() { window.Show(); window.Activate(); }
     public void Dispose() => window.Dispose();
@@ -26,6 +26,7 @@ public sealed class ControlCenterPanel : IDisposable
         private readonly IControlLayouts layouts;
         private readonly IDesktopInfo desktop;
         private readonly IAudioVolume audio;
+        private readonly IMediaSessionControl media;
         private readonly string? captureDirectory;
         private readonly bool light;
         private readonly Color tint;
@@ -39,15 +40,21 @@ public sealed class ControlCenterPanel : IDisposable
         private Label? brightnessLabel;
         private GlassSlider? volume;
         private Label? volumeLabel;
+        private Label? mediaTitle;
+        private Label? mediaArtist;
+        private Button? mediaPrevious;
+        private Button? mediaToggle;
+        private Button? mediaNext;
         private string? failure;
         private int revision;
 
-        public PanelWindow(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, string? captureDirectory)
+        public PanelWindow(DisplayInfo display, IControlLayouts layouts, IDesktopInfo desktop, IAudioVolume audio, IMediaSessionControl media, string? captureDirectory)
         {
             this.display = display;
             this.layouts = layouts;
             this.desktop = desktop;
             this.audio = audio;
+            this.media = media;
             this.captureDirectory = captureDirectory;
             layout = layouts.Load(display.Id);
             light = new UISettings().GetColorValue(UIColorType.Background).G > 127;
@@ -86,6 +93,11 @@ public sealed class ControlCenterPanel : IDisposable
                 brightnessLabel = null;
                 volume = null;
                 volumeLabel = null;
+                mediaTitle = null;
+                mediaArtist = null;
+                mediaPrevious = null;
+                mediaToggle = null;
+                mediaNext = null;
                 var title = Card(12, 12, 328, 36, 18);
                 AddButton(title, editing ? "Listo" : "Editar", 202, 0, 75, 36, async () =>
                 {
@@ -99,7 +111,7 @@ public sealed class ControlCenterPanel : IDisposable
                 int column = 0, row = 0;
                 foreach (var tile in layout.Tiles)
                 {
-                    bool wide = editing || tile is ControlTile.Brightness or ControlTile.Volume;
+                    bool wide = editing || tile is ControlTile.Brightness or ControlTile.Volume or ControlTile.Media;
                     if (wide && column != 0) { column = 0; row++; }
                     int w = wide ? 328 : 159;
                     var card = Card(12 + column * 169, 58 + row * 85, w, 75, 20);
@@ -133,6 +145,17 @@ public sealed class ControlCenterPanel : IDisposable
                             if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
                                 await WriteVolume();
                         };
+                    }
+                    else if (tile == ControlTile.Media)
+                    {
+                        mediaTitle = AddLabel(card, "Reproducción", 12, 3, 172, 34);
+                        mediaTitle.AutoEllipsis = true;
+                        mediaArtist = AddLabel(card, "Sin sesión activa", 12, 37, 172, 30);
+                        mediaArtist.AutoEllipsis = true;
+                        mediaPrevious = AddButton(card, "⏮", 185, 12, 42, 51, () => ControlMedia(MediaCommand.Previous), "Anterior");
+                        mediaToggle = AddButton(card, "▶", 230, 12, 42, 51, () => ControlMedia(MediaCommand.TogglePlayback), "Reproducir o pausar");
+                        mediaNext = AddButton(card, "⏭", 275, 12, 42, 51, () => ControlMedia(MediaCommand.Next), "Siguiente");
+                        mediaPrevious.Enabled = mediaToggle.Enabled = mediaNext.Enabled = false;
                     }
                     else
                     {
@@ -222,6 +245,12 @@ public sealed class ControlCenterPanel : IDisposable
                     if (IsDisposed || version != revision) return;
                     SetVolume(value);
                 }
+                if (mediaTitle is not null)
+                {
+                    var state = await media.ReadAsync();
+                    if (IsDisposed || version != revision) return;
+                    SetMedia(state);
+                }
             }
             catch (Exception error) when (error is COMException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
             {
@@ -232,6 +261,26 @@ public sealed class ControlCenterPanel : IDisposable
                 }
             }
             finally { busy = false; }
+        }
+
+        private void SetMedia(MediaSessionState? state)
+        {
+            if (mediaTitle is null || mediaArtist is null || mediaPrevious is null || mediaToggle is null || mediaNext is null) return;
+            mediaTitle.Text = state?.Title ?? "Reproducción";
+            mediaArtist.Text = state is null ? "Sin sesión activa" : string.IsNullOrWhiteSpace(state.Artist) ? "Sesión activa" : state.Artist;
+            mediaPrevious.Enabled = state?.CanPrevious == true;
+            mediaToggle.Enabled = state?.CanToggle == true;
+            mediaToggle.Text = state?.Playing == true ? "Ⅱ" : "▶";
+            mediaNext.Enabled = state?.CanNext == true;
+        }
+
+        private async Task ControlMedia(MediaCommand command)
+        {
+            if (busy) return;
+            busy = true;
+            try { await media.ExecuteAsync(command); }
+            finally { busy = false; }
+            if (!IsDisposed) await RefreshState();
         }
 
         private Task Launch(ControlTile tile)
@@ -387,7 +436,7 @@ public sealed class ControlCenterPanel : IDisposable
         {
             ControlTile.Wifi => "Wi-Fi", ControlTile.Bluetooth => "Bluetooth",
             ControlTile.Brightness => "Brillo", ControlTile.Battery => "Batería", ControlTile.Volume => "Sonido",
-            ControlTile.Settings => "Ajustes", ControlTile.FileExplorer => "Archivos",
+            ControlTile.Settings => "Ajustes", ControlTile.FileExplorer => "Archivos", ControlTile.Media => "Reproducción",
             _ => throw new ArgumentOutOfRangeException(nameof(tile))
         };
 

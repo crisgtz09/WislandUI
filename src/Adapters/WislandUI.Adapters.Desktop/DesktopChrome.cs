@@ -20,17 +20,20 @@ public sealed class DesktopChrome : IDisposable
     private readonly Action<int, int> openControls;
     private readonly Action openGallery;
     private readonly Action<int, int> openOrganizer;
+    private readonly Action toggleMedia;
+    private MediaSessionState? media;
     private readonly UISettings theme = new();
     private int ticks;
     private bool? wasVisible;
 
-    public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery, Action<int, int> openOrganizer)
+    public DesktopChrome(DisplayInfo display, IDesktopInfo desktop, Action<int, int> openControls, Action openGallery, Action<int, int> openOrganizer, Action toggleMedia)
     {
         this.display = display;
         this.desktop = desktop;
         this.openControls = openControls;
         this.openGallery = openGallery;
         this.openOrganizer = openOrganizer;
+        this.toggleMedia = toggleMedia;
         apps = DiscoverApps();
         var work = display.WorkArea;
         int pad = Px(10);
@@ -68,6 +71,13 @@ public sealed class DesktopChrome : IDisposable
         }
     }
 
+    public void SetMedia(MediaSessionState? value)
+    {
+        if (media == value) return;
+        media = value;
+        bar.Invalidate();
+    }
+
     public void Capture(string directory)
     {
         Directory.CreateDirectory(directory);
@@ -98,7 +108,19 @@ public sealed class DesktopChrome : IDisposable
         string status = battery?.IsPresent == true && battery.Percentage is int v ? $"{v}%   ·   " : "";
         var now = desktop.GetLocalTime();
         status += now.ToString("HH:mm");
-        if (area.Width > Px(760))
+        if (media is { } session && area.Width > Px(920))
+        {
+            var bounds = new RectangleF(area.Width / 2f - Px(125), Px(5), Px(250), area.Height - Px(10));
+            using var mediaPill = GlassMaterial.Rounded(bounds, Px(12));
+            using var mediaTint = new SolidBrush(Color.FromArgb(38, material.Ink));
+            g.FillPath(mediaTint, mediaPill);
+            using var cut = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            string description = string.IsNullOrWhiteSpace(session.Artist) ? session.Title : $"{session.Title} · {session.Artist}";
+            g.DrawString(description, detail, ink, new RectangleF(bounds.X + Px(12), bounds.Y, bounds.Width - Px(42), bounds.Height), cut);
+            g.DrawString(session.Playing ? "Ⅱ" : "▶", font, ink,
+                new RectangleF(bounds.Right - Px(30), bounds.Y, Px(25), bounds.Height), center);
+        }
+        else if (area.Width > Px(760))
             g.DrawString(now.ToString("ddd d MMM"), detail, ink,
                 new RectangleF(area.Width / 2f - Px(80), 0, Px(160), area.Height), center);
         g.DrawString(status, font, ink, new RectangleF(Math.Max(0, area.Width - Px(290)), 0,
@@ -142,6 +164,8 @@ public sealed class DesktopChrome : IDisposable
             openControls(display.Bounds.X + display.Bounds.Width - 1, display.WorkArea.Y);
         else if (point.X < Px(205)) openGallery();
         else if (bar.ClientSize.Width > Px(650) && point.X < Px(305)) openOrganizer(display.Bounds.X, display.Bounds.Y);
+        else if (media?.CanToggle == true && bar.ClientSize.Width > Px(920) &&
+            Math.Abs(point.X - bar.ClientSize.Width / 2f) <= Px(125)) toggleMedia();
     }
 
     private void DrawDock(Graphics g, Rectangle area, Bitmap? frost)

@@ -19,6 +19,10 @@ public partial class App : Microsoft.UI.Xaml.Application
     private readonly ICleanDesktopSession cleanDesktop = new CleanDesktopSession();
     private SystemStatusWidget? statusWidget;
     private ISystemStatus systemStatus = null!;
+    private readonly IMediaSessionControl media = new WindowsMediaSessionControl();
+    private MediaSessionState? mediaState;
+    private bool mediaBusy;
+    private int mediaTicks;
     private DesktopOrganizer? organizer;
     private readonly List<DesktopChrome> chrome = [];
     private IDesktopInfo desktop = null!;
@@ -175,8 +179,31 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         CloseChrome();
         foreach (var display in displays.OrderByDescending(item => item.IsPrimary))
-            chrome.Add(new DesktopChrome(display, desktop, OpenControlCenter, OpenGallery, OpenOrganizer));
-        foreach (var surface in chrome) surface.Refresh();
+            chrome.Add(new DesktopChrome(display, desktop, OpenControlCenter, OpenGallery, OpenOrganizer, () => _ = ToggleMediaAsync()));
+        foreach (var surface in chrome) { surface.SetMedia(mediaState); surface.Refresh(); }
+    }
+
+    private async Task RefreshMediaAsync()
+    {
+        if (mediaBusy) return;
+        mediaBusy = true;
+        try
+        {
+            mediaState = await media.ReadAsync();
+            foreach (var surface in chrome) surface.SetMedia(mediaState);
+        }
+        catch (Exception exception) { WriteLog(exception.ToString()); }
+        finally { mediaBusy = false; }
+    }
+
+    private async Task ToggleMediaAsync()
+    {
+        if (mediaBusy) return;
+        mediaBusy = true;
+        try { await media.ExecuteAsync(MediaCommand.TogglePlayback); }
+        catch (Exception exception) { WriteLog(exception.ToString()); }
+        finally { mediaBusy = false; }
+        await RefreshMediaAsync();
     }
 
     private void CloseChrome()
@@ -208,7 +235,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 controlLayouts ??= new SqliteControlLayouts(Path.Combine(DataDirectory(), "layout.sqlite3"));
                 string? capture = Environment.GetCommandLineArgs().Contains("--control-visual-check", StringComparer.OrdinalIgnoreCase)
                     ? Path.Combine(DataDirectory(), "chrome-visual-check") : null;
-                panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop, new WindowsAudioVolume(), capture);
+                panels[display.Id] = panel = new ControlCenterPanel(display, controlLayouts, desktop, new WindowsAudioVolume(), media, capture);
             }
             panel.Open();
         }
@@ -288,6 +315,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         try
         {
+            if (++mediaTicks >= 5) { mediaTicks = 0; _ = RefreshMediaAsync(); }
             bool wasClean = cleanDesktop.Enabled;
             cleanDesktop.Refresh();
             if (wasClean != cleanDesktop.Enabled) tray?.SetCleanMode(cleanDesktop.Enabled);
