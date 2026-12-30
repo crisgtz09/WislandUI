@@ -40,6 +40,9 @@ public sealed class ControlCenterPanel : IDisposable
         private readonly Dictionary<ControlTile, Button> actions = [];
         private ControlLayout layout;
         private bool editing;
+        private readonly Dictionary<ControlTile, Control> editCards = [];
+        private Point dragStart;
+        private ControlTile? dragTile;
         private bool busy;
         private GlassSlider? brightness;
         private Label? brightnessLabel;
@@ -97,6 +100,7 @@ public sealed class ControlCenterPanel : IDisposable
             {
                 while (Controls.Count != 0) Controls[0].Dispose();
                 actions.Clear();
+                editCards.Clear();
                 brightness = null;
                 brightnessLabel = null;
                 volume = null;
@@ -113,32 +117,26 @@ public sealed class ControlCenterPanel : IDisposable
                     failure = null;
                     Rebuild();
                     await RefreshState();
-                });
-                AddButton(title, "×", 280, 0, 44, 36, () => { Close(); return Task.CompletedTask; }, "Cerrar");
+                    if (editing && captureDirectory is not null) CapturePreview();
+                }, editCommand: true);
+                AddButton(title, "×", 280, 0, 44, 36, () => { Close(); return Task.CompletedTask; }, "Cerrar", true);
                 AddLabel(title, "Centro de control", 12, 0, 183, 36);
                 int column = 0, row = 0;
                 foreach (var tile in layout.Tiles)
                 {
-                    bool wide = editing || tile is ControlTile.Brightness or ControlTile.Volume or ControlTile.Media;
+                    bool wide = tile is ControlTile.Brightness or ControlTile.Volume or ControlTile.Media;
                     if (wide && column != 0) { column = 0; row++; }
                     int w = wide ? 328 : 159;
                     var card = Card(12 + column * 169, 58 + row * 85, w, 75, 20);
-                    if (editing)
-                    {
-                        AddLabel(card, NameOf(tile), 12, 5, 128, 65);
-                        AddButton(card, "↑", 140, 14, 48, 44, () => Change(layout.Move(tile, -1)), $"Subir {NameOf(tile)}");
-                        AddButton(card, "↓", 191, 14, 48, 44, () => Change(layout.Move(tile, 1)), $"Bajar {NameOf(tile)}");
-                        AddButton(card, "−", 260, 14, 48, 44, () => Change(layout.SetVisible(tile, false)), $"Quitar {NameOf(tile)}");
-                    }
-                    else if (tile == ControlTile.Brightness)
+                    if (tile == ControlTile.Brightness)
                     {
                         brightnessLabel = AddLabel(card, "Brillo", 14, 0, 300, 31);
                         brightness = new GlassSlider { Enabled = false, AccessibleName = "Brillo", ForeColor = ink };
                         Place(card, brightness, 10, 31, 304, 38);
-                        brightness.MouseUp += async (_, _) => await WriteBrightness();
+                        brightness.MouseUp += async (_, _) => { if (!editing) await WriteBrightness(); };
                         brightness.KeyUp += async (_, e) =>
                         {
-                            if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
+                            if (!editing && e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
                                 await WriteBrightness();
                         };
                     }
@@ -147,10 +145,10 @@ public sealed class ControlCenterPanel : IDisposable
                         volumeLabel = AddLabel(card, "Sonido", 14, 0, 300, 31);
                         volume = new GlassSlider { Enabled = false, AccessibleName = "Sonido", ForeColor = ink };
                         Place(card, volume, 10, 31, 304, 38);
-                        volume.MouseUp += async (_, _) => await WriteVolume();
+                        volume.MouseUp += async (_, _) => { if (!editing) await WriteVolume(); };
                         volume.KeyUp += async (_, e) =>
                         {
-                            if (e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
+                            if (!editing && e.KeyCode is Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown)
                                 await WriteVolume();
                         };
                     }
@@ -178,18 +176,36 @@ public sealed class ControlCenterPanel : IDisposable
                         button.Disposed += (_, _) => icon.Dispose();
                         actions[tile] = button;
                     }
+                    if (editing)
+                    {
+                        editCards[tile] = card;
+                        RegisterDrag(card, tile);
+                        var remove = AddButton(card, "−", w - 29, 2, 26, 26,
+                            () => Change(layout.SetVisible(tile, false)), $"Quitar {NameOf(tile)}", true);
+                        remove.BackColor = Color.FromArgb(196, 48, 61);
+                        remove.ForeColor = Color.White;
+                        using var shape = new GraphicsPath();
+                        shape.AddEllipse(0, 0, remove.Width, remove.Height);
+                        remove.Region = new Region(shape);
+                        remove.BringToFront();
+                    }
                     column = wide ? 0 : (column + 1) % 2;
                     if (column == 0) row++;
                 }
                 if (column != 0) row++;
                 if (editing)
                 {
-                    foreach (var tile in ControlLayout.Catalog.Except(layout.Tiles))
+                    var available = ControlLayout.Catalog.Except(layout.Tiles).ToArray();
+                    int addRows = Math.Max(1, (available.Length + 1) / 2);
+                    var add = Card(12, 58 + row * 85, 328, 36 + addRows * 36, 18);
+                    AddLabel(add, available.Length == 0 ? "Todos los controles están en uso" : "Añadir controles", 12, 0, 300, 32);
+                    for (int i = 0; i < available.Length; i++)
                     {
-                        var add = Card(12, 58 + row * 85, 328, 75, 20);
-                        AddButton(add, $"+  {NameOf(tile)}", 4, 4, 320, 67, () => Change(layout.SetVisible(tile, true)), $"Añadir {NameOf(tile)}");
-                        row++;
+                        var tile = available[i];
+                        AddButton(add, $"+  {NameOf(tile)}", 8 + i % 2 * 156, 32 + i / 2 * 36, 148, 32,
+                            () => Change(layout.SetVisible(tile, true)), $"Añadir {NameOf(tile)}", true);
                     }
+                    row += (int)Math.Ceiling((48 + addRows * 36) / 85.0);
                 }
                 int height = 64 + row * 85;
                 if (failure is not null)
@@ -209,6 +225,37 @@ public sealed class ControlCenterPanel : IDisposable
             finally { ResumeLayout(); }
         }
 
+        private void RegisterDrag(Control control, ControlTile tile)
+        {
+            control.Cursor = Cursors.SizeAll;
+            control.MouseDown += (_, args) =>
+            {
+                if (args.Button != MouseButtons.Left) return;
+                dragTile = tile;
+                dragStart = Cursor.Position;
+                control.Capture = true;
+            };
+            control.MouseUp += (_, args) =>
+            {
+                if (args.Button != MouseButtons.Left || dragTile != tile) return;
+                dragTile = null;
+                var end = Cursor.Position;
+                if (Math.Abs(end.X - dragStart.X) + Math.Abs(end.Y - dragStart.Y) < Px(8)) return;
+                foreach (var (other, target) in editCards)
+                {
+                    if (other == tile || !target.RectangleToScreen(target.ClientRectangle).Contains(end)) continue;
+                    var items = layout.Tiles.ToList();
+                    int delta = items.IndexOf(other) - items.IndexOf(tile);
+                    var next = layout;
+                    int step = Math.Sign(delta);
+                    for (int i = 0; i < Math.Abs(delta); i++) next = next.Move(tile, step);
+                    BeginInvoke(new Action(async () => await Change(next)));
+                    break;
+                }
+            };
+            foreach (Control child in control.Controls) RegisterDrag(child, tile);
+        }
+
         private async Task Change(ControlLayout changed)
         {
             try { layouts.Save(display.Id, changed); layout = changed; failure = null; }
@@ -219,7 +266,7 @@ public sealed class ControlCenterPanel : IDisposable
 
         private async Task RefreshState()
         {
-            if (editing || busy || IsDisposed) return;
+            if (busy || IsDisposed) return;
             int version = revision;
             busy = true;
             try
@@ -235,7 +282,7 @@ public sealed class ControlCenterPanel : IDisposable
                     }
                     var radio = await FindRadio(tile);
                     if (IsDisposed || version != revision) return;
-                    button.Enabled = radio?.State is RadioState.On or RadioState.Off;
+                    button.Enabled = editing || radio?.State is RadioState.On or RadioState.Off;
                     button.Text = NameOf(tile) + "\n" + (radio?.State switch
                     {
                         RadioState.On => "Activado", RadioState.Off => "Desactivado", _ => "No disponible"
@@ -265,7 +312,7 @@ public sealed class ControlCenterPanel : IDisposable
                 if (version == revision && !IsDisposed)
                 {
                     foreach (var (tile, button) in actions)
-                        if (tile is not (ControlTile.Settings or ControlTile.FileExplorer or ControlTile.TaskManager)) { button.Text = NameOf(tile) + "\nNo disponible"; button.Enabled = false; }
+                        if (tile is not (ControlTile.Settings or ControlTile.FileExplorer or ControlTile.TaskManager)) { button.Text = NameOf(tile) + "\nNo disponible"; button.Enabled = editing; }
                 }
             }
             finally { busy = false; }
@@ -284,6 +331,7 @@ public sealed class ControlCenterPanel : IDisposable
 
         private async Task ControlMedia(MediaCommand command)
         {
+            if (editing) return;
             if (busy) return;
             busy = true;
             try { await media.ExecuteAsync(command); }
@@ -424,10 +472,10 @@ public sealed class ControlCenterPanel : IDisposable
             return panel;
         }
 
-        private Button AddButton(Control parent, string text, int x, int y, int w, int h, Func<Task> click, string? name = null)
+        private Button AddButton(Control parent, string text, int x, int y, int w, int h, Func<Task> click, string? name = null, bool editCommand = false)
         {
             var button = new GlassButton { Text = text, AccessibleName = name ?? text, ForeColor = ink };
-            button.Click += async (_, _) => await click();
+            button.Click += async (_, _) => { if (!editing || editCommand) await click(); };
             Place(parent, button, x, y, w, h);
             return button;
         }
@@ -473,7 +521,7 @@ public sealed class ControlCenterPanel : IDisposable
                 graphics.SetClip(visible, CombineMode.Replace);
                 graphics.DrawImageUnscaled(source, 0, 0);
             }
-            bitmap.Save(Path.Combine(captureDirectory!, "control-center.png"), ImageFormat.Png);
+            bitmap.Save(Path.Combine(captureDirectory!, editing ? "control-center-edit.png" : "control-center.png"), ImageFormat.Png);
         }
 
         private sealed class GlassCard(bool light, int radius) : Panel
@@ -510,3 +558,4 @@ public sealed class ControlCenterPanel : IDisposable
         }
     }
 }
+

@@ -54,6 +54,12 @@ foreach ($action in @('Quitar Wi-Fi', 'Añadir Wi-Fi')) {
         if (-not [ChromeVisibilityProbe]::BothVisible($process.Id)) { throw 'The bar and Dock were not visible with the control center open' }
         if ($action -eq 'Quitar Wi-Fi') { Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/control-center.png') }
         Invoke-PanelAction $process.Id 'Editar'
+        $editCapture = Join-Path (Split-Path $capture) 'control-center-edit.png'
+        $deadline = [datetime]::UtcNow.AddSeconds(15)
+        while (-not (Test-Path $editCapture) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+        if (-not (Test-Path $editCapture)) { throw 'Control center editor visual render missing' }
+        if ($action -eq 'Quitar Wi-Fi') { Copy-Item -LiteralPath $editCapture -Destination (Join-Path (Get-Location) 'chrome-preview/control-center-edit.png') }
+        Remove-Item -LiteralPath $editCapture
         Invoke-PanelAction $process.Id $action
         Invoke-PanelAction $process.Id 'Listo'
     } finally {
@@ -63,4 +69,5 @@ foreach ($action in @('Quitar Wi-Fi', 'Añadir Wi-Fi')) {
         }
     }
 }
+
 
