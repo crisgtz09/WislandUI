@@ -59,6 +59,16 @@ public sealed class WidgetLayoutService : IWidgetLayout
         }
     }
 
+    public async ValueTask<WidgetInstance?> EditAsync(WidgetInstance expected, string definitionKey,
+        WidgetPlacement placement, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        var definition = GetDefinition(definitionKey);
+        definition.ValidatePlacement(placement);
+        var updated = new WidgetInstance(expected.Id, definition.Key, placement);
+        return await store.TryReplaceAsync(expected, updated, cancellationToken) ? updated : null;
+    }
+
     public ValueTask<bool> RemoveAsync(Guid id, CancellationToken cancellationToken = default)
         => store.RemoveAsync(id, cancellationToken);
 
