@@ -64,7 +64,7 @@ public sealed class ControlCenterPanel : IDisposable
             {
                 Rebuild();
                 await RefreshState();
-                if (!IsDisposed && captureDirectory is not null) Capture();
+                if (!IsDisposed && captureDirectory is not null) CapturePreview();
                 if (!IsDisposed) timer.Start();
             };
             timer.Tick += async (_, _) => await RefreshState();
@@ -323,7 +323,7 @@ public sealed class ControlCenterPanel : IDisposable
             _ => throw new ArgumentOutOfRangeException(nameof(tile))
         };
 
-        private void Capture()
+        private void CapturePreview()
         {
             Directory.CreateDirectory(captureDirectory!);
             using var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
