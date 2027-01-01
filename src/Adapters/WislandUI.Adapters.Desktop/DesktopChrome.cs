@@ -30,6 +30,7 @@ public sealed class DesktopChrome : IDisposable
     private bool light;
     private bool disposed;
     private bool refreshingApps;
+    private bool autoHideTaskbar;
     private bool? barVisible;
     private bool? dockVisible;
     private readonly AppBarReservation topReservation, bottomReservation;
@@ -80,9 +81,10 @@ public sealed class DesktopChrome : IDisposable
     private GlassMaterial Material(Bitmap? frost) => new(light,
         frost is null ? (byte)226 : (byte)104);
 
-    public void Refresh()
+    public void Refresh(bool autoHideTaskbar)
     {
         if (disposed) return;
+        this.autoHideTaskbar = autoHideTaskbar;
         light = theme.GetColorValue(UIColorType.Background).G > 127;
         RefreshVisibility();
         if (++runningTicks >= 5) { runningTicks = 0; RefreshRunning(); }
@@ -113,7 +115,8 @@ public sealed class DesktopChrome : IDisposable
         bool barAvailable = topReservation.Bounds is not null && hasFrame && !frame.IntersectsWith(bar.Bounds);
         bool dockAvailable = bottomReservation.Bounds is not null && hasFrame && !frame.IntersectsWith(dock.Bounds);
         ShowSurface(bar, ref barVisible, desktopVisible || barAvailable, topReservation.Bounds is not null && (desktopVisible || barAvailable));
-        ShowSurface(dock, ref dockVisible, desktopVisible || dockAvailable, bottomReservation.Bounds is not null && (desktopVisible || dockAvailable));
+        bool showDock = (desktopVisible || dockAvailable) && !(autoHideTaskbar && NativeTaskbarVisibility.CoversBottomEdge(display));
+        ShowSurface(dock, ref dockVisible, showDock, bottomReservation.Bounds is not null && showDock);
     }
 
     private static void ShowSurface(ChromeWindow window, ref bool? shown, bool visible, bool raised)

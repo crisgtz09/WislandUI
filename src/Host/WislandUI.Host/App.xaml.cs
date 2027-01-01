@@ -298,7 +298,8 @@ public partial class App : Microsoft.UI.Xaml.Application
         CloseChrome();
         foreach (var display in displays.OrderByDescending(item => item.IsPrimary))
             chrome.Add(new DesktopChrome(display, desktop, OpenControlCenter, OpenGallery, OpenOrganizer, () => _ = ToggleMediaAsync()));
-        foreach (var surface in chrome) { surface.SetMedia(mediaState); surface.Refresh(); }
+        bool autoHideTaskbar = taskbar.Enabled;
+        foreach (var surface in chrome) { surface.SetMedia(mediaState); surface.Refresh(autoHideTaskbar); }
     }
 
     private async Task RefreshMediaAsync()
@@ -441,7 +442,8 @@ public partial class App : Microsoft.UI.Xaml.Application
             bool wasClean = cleanDesktop.Enabled;
             cleanDesktop.Refresh();
             taskbar.Refresh();
-            tray?.SetTaskbar(taskbar.Enabled, taskbar.OwnsChange);
+            bool autoHideTaskbar = taskbar.Enabled;
+            tray?.SetTaskbar(autoHideTaskbar, taskbar.OwnsChange);
             if (wasClean != cleanDesktop.Enabled)
             {
                 tray?.SetCleanMode(cleanDesktop.Enabled);
@@ -449,7 +451,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                 widget = null;
                 RebuildStatus();
             }
-            foreach (var surface in chrome) surface.Refresh();
+            foreach (var surface in chrome) surface.Refresh(autoHideTaskbar);
             bool desktopVisible = DesktopChrome.IsDesktopForeground();
             foreach (var panel in panels.Values) panel.SetDesktopVisible(desktopVisible);
             if (++topologyTicks >= 5 || (gallery is null && widget is null))
