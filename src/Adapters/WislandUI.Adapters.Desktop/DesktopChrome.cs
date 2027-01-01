@@ -534,12 +534,13 @@ public sealed class DesktopChrome : IDisposable
     private sealed class ChromeWindow : Form
     {
         private readonly Action<Graphics, Rectangle, Bitmap?> paint;
-        private Bitmap? frost;
+        private readonly WallpaperBackdrop backdrop;
         private readonly int cornerRadius;
         internal AppBarReservation? Reservation;
 
         public ChromeWindow(Rectangle bounds, int radius, string title, Action<Graphics, Rectangle, Bitmap?> paint, Action<Point> click)
         {
+            backdrop = new(WallpaperFrost.Load, Invalidate, title);
             this.paint = paint;
             cornerRadius = radius;
             Text = title;
@@ -583,12 +584,7 @@ public sealed class DesktopChrome : IDisposable
         public void SetFrost(PixelBounds screen)
         {
             if (IsDisposed || Disposing || Width < 1 || Height < 1) return;
-            var next = WallpaperFrost.Load(screen, new PixelBounds(Left, Top, Width, Height));
-            if (IsDisposed || Disposing) { next?.Dispose(); return; }
-            var previous = frost;
-            frost = next;
-            previous?.Dispose();
-            Invalidate();
+            _ = backdrop.RequestAsync(screen, new PixelBounds(Left, Top, Width, Height));
         }
 
         private void Render(Graphics graphics, Rectangle bounds)
@@ -599,7 +595,7 @@ public sealed class DesktopChrome : IDisposable
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             var state = graphics.Save();
-            try { paint(graphics, bounds, frost); }
+            try { paint(graphics, bounds, backdrop.Image); }
             catch (Exception error) when (PaintDiagnostics.IsRecoverable(error))
             {
                 PaintDiagnostics.Record(Text, error);
@@ -631,12 +627,7 @@ public sealed class DesktopChrome : IDisposable
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
-            {
-                var previous = frost;
-                frost = null;
-                previous?.Dispose();
-            }
+            if (disposing) backdrop.Dispose();
             base.Dispose(disposing);
         }
     }

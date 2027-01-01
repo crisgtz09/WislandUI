@@ -533,15 +533,22 @@ public sealed class ControlCenterPanel : IDisposable
             bitmap.Save(Path.Combine(captureDirectory!, editing ? "control-center-edit.png" : "control-center.png"), ImageFormat.Png);
         }
 
-        private sealed class GlassCard(bool light, int radius) : Panel
+        private sealed class GlassCard : Panel
         {
-            private Bitmap? frost;
+            private readonly WallpaperBackdrop backdrop;
+            private readonly bool light;
+            private readonly int radius;
+
+            internal GlassCard(bool light, int radius)
+            {
+                this.light = light;
+                this.radius = radius;
+                backdrop = new(WallpaperFrost.Load, Invalidate, "Control center card");
+            }
 
             public void LoadFrost(PixelBounds screen, PixelBounds bounds)
             {
-                frost?.Dispose();
-                frost = WallpaperFrost.Load(screen, bounds);
-                Invalidate();
+                _ = backdrop.RequestAsync(screen, bounds);
             }
 
             protected override void OnPaintBackground(PaintEventArgs e)
@@ -549,13 +556,14 @@ public sealed class ControlCenterPanel : IDisposable
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using var background = new SolidBrush(BackColor);
                 e.Graphics.FillRectangle(background, ClientRectangle);
+                var frost = backdrop.Image;
                 var material = new GlassMaterial(light, frost is null ? (byte)230 : (byte)116);
                 material.Paint(e.Graphics, new RectangleF(1, 1, Width - 2, Height - 2), Math.Min(radius, Math.Min(Width, Height) / 2f - 1), frost);
             }
 
             protected override void Dispose(bool disposing)
             {
-                if (disposing) frost?.Dispose();
+                if (disposing) backdrop.Dispose();
                 base.Dispose(disposing);
             }
         }

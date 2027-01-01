@@ -18,12 +18,13 @@ internal sealed class DesktopEditSurface : Form
     private ClockFace face;
     private DisplayInfo display;
     private double aspect;
-    private Bitmap? frost;
+    private readonly WallpaperBackdrop backdrop;
     private bool light;
 
     public DesktopEditSurface(DisplayInfo display, Func<IReadOnlyList<DisplayInfo>> displays,
         Action<bool> dragState, Action<WidgetPlacement> dropped, Action finish)
     {
+        backdrop = new(WallpaperFrost.Load, Invalidate, "Clock editor");
         this.display = display;
         light = theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127;
         this.displays = displays;
@@ -48,11 +49,7 @@ internal sealed class DesktopEditSurface : Form
         aspect = placement.Height / (double)placement.Width;
         var area = DesktopSurfaceLayout.ResolveWidget(placement, [monitor]);
         Bounds = new Rectangle(area.X, area.Y, area.Width, area.Height);
-        var next = WallpaperFrost.Load(monitor.Bounds, area);
-        if (IsDisposed || Disposing) { next?.Dispose(); return; }
-        var previous = frost;
-        frost = next;
-        previous?.Dispose();
+        _ = backdrop.RequestAsync(monitor.Bounds, area);
         light = theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127;
         Invalidate();
     }
@@ -61,7 +58,7 @@ internal sealed class DesktopEditSurface : Form
     {
         if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
         using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
-        try { ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, light, frost, null); }
+        try { ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, light, backdrop.Image, null); }
         catch (Exception error) when (PaintDiagnostics.IsRecoverable(error))
         {
             PaintDiagnostics.Record("Clock editor", error);
@@ -156,12 +153,7 @@ internal sealed class DesktopEditSurface : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
-        {
-            var previous = frost;
-            frost = null;
-            previous?.Dispose();
-        }
+        if (disposing) backdrop.Dispose();
         base.Dispose(disposing);
     }
 
