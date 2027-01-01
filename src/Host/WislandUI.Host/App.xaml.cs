@@ -19,7 +19,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     private readonly ICleanDesktopSession cleanDesktop = new CleanDesktopSession();
     private readonly TaskbarAutoHideSession taskbar = new();
     private SystemStatusWidget? statusWidget;
-    private readonly List<LiveDesktopWidget> liveWidgets = [];
+    private readonly LiveWidgetSurfaces liveWidgets = new();
     private ISystemStatus systemStatus = null!;
     private readonly IMediaSessionControl media = new WindowsMediaSessionControl();
     private MediaSessionState? mediaState;
@@ -207,21 +207,17 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         statusWidget?.Dispose();
         statusWidget = null;
-        foreach (var live in liveWidgets) live.Dispose();
         liveWidgets.Clear();
         if (layout.Status is { } instance)
         {
             statusWidget = new SystemStatusWidget(systemStatus, instance.Placement, layout.Displays, cleanDesktop.Enabled);
             statusWidget.Refresh();
         }
-        foreach (var entry in layout.Extras)
-        {
-            var option = LiveWidgetOptions.All.First(x => x.Definition.Key == entry.DefinitionKey);
-            var live = new LiveDesktopWidget(option.Kind, systemStatus, () => mediaState, entry.Placement, layout.Displays, cleanDesktop.Enabled);
-            liveWidgets.Add(live);
-            live.Refresh();
-        }
+        RefreshLiveWidgets();
     }
+
+    private void RefreshLiveWidgets() => liveWidgets.Refresh(layout.Extras, layout.Displays, systemStatus,
+        () => mediaState, cleanDesktop.Enabled, WriteLog);
 
     private async Task<bool> ToggleLiveWidgetAsync(LiveWidgetOption option)
     {
@@ -487,7 +483,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
             if (layout.Status is not null && statusWidget is null) RebuildStatus();
             statusWidget?.Refresh();
-            foreach (var live in liveWidgets) live.Refresh();
+            RefreshLiveWidgets();
             if (gallery?.EditingClock != true)
             {
                 widget ??= new DesktopClockWidget(desktop, layout.Widget.Placement, layout.Displays, Face, cleanDesktop.Enabled);
@@ -528,7 +524,6 @@ public partial class App : Microsoft.UI.Xaml.Application
         tray = null;
         statusWidget?.Dispose();
         statusWidget = null;
-        foreach (var live in liveWidgets) live.Dispose();
         liveWidgets.Clear();
         widget?.Dispose();
         widget = null;

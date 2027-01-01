@@ -55,6 +55,28 @@ public static class DesktopPreviewProbe
         }, IntPtr.Zero);
         return found.Count == 0 ? new[] { IntPtr.Zero } : found.ToArray();
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+    public static IntPtr Calendar(int processId)
+    {
+        foreach (var widget in FindAll(processId))
+        {
+            if (widget == IntPtr.Zero) continue;
+            var calendar = FindWindowEx(GetParent(widget), IntPtr.Zero, null, "WislandUI Calendar");
+            if (widget == calendar) return calendar;
+        }
+        return IntPtr.Zero;
+    }
+
+    public static bool CloseCalendar(int processId, IntPtr expected)
+    {
+        return expected != IntPtr.Zero && Calendar(processId) == expected &&
+            PostMessage(expected, 0x0010, IntPtr.Zero, IntPtr.Zero);
+    }
+
     public static Rect Bounds(IntPtr window)
     {
         if (!GetWindowRect(window, out Rect rect)) throw new InvalidOperationException("Unable to read widget bounds");
@@ -86,6 +108,21 @@ try {
     }
     $widgets = [DesktopPreviewProbe]::FindAll($process.Id)
     if ($widgets.Count -lt 2) { throw 'The clock and system status must remain independently attached' }
+    $calendar = [DesktopPreviewProbe]::Calendar($process.Id)
+    if (-not [DesktopPreviewProbe]::CloseCalendar($process.Id, $calendar)) {
+        throw 'Could not exercise recovery of the published calendar surface.'
+    }
+    $deadline = (Get-Date).AddSeconds(20)
+    do {
+        Start-Sleep -Milliseconds 250
+        $replacement = [DesktopPreviewProbe]::Calendar($process.Id)
+    } while (($replacement -eq [IntPtr]::Zero -or $replacement -eq $calendar) -and (Get-Date) -lt $deadline)
+    if ($replacement -eq [IntPtr]::Zero -or $replacement -eq $calendar) { throw 'Calendar was not reattached.' }
+    $restored = [DesktopPreviewProbe]::FindAll($process.Id)
+    foreach ($sibling in $widgets) {
+        if ($sibling -ne $calendar -and $restored -notcontains $sibling) { throw 'Recovery replaced a healthy desktop surface.' }
+    }
+    $window = $replacement
     if ($process.MainWindowHandle -ne [IntPtr]::Zero -and -not [DesktopPreviewProbe]::IsToolWindow($process.MainWindowHandle)) { throw 'Preview exposes a taskbar application window' }
     $output = New-Item -ItemType Directory -Force 'chrome-preview'
     foreach ($name in @('top-bar.png', 'dock.png', 'system-status.png')) {
