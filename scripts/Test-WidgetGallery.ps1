@@ -8,6 +8,7 @@ using System.Text;
 using System.Runtime.InteropServices;
 public static class GalleryDockProbe
 {
+    [DllImport("user32.dll", SetLastError = true)] public static extern uint GetGuiResources(IntPtr process, uint type);
     private delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, IntPtr data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
@@ -78,17 +79,25 @@ try {
     while (-not (Test-Path $capture) -and [datetime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
     if (-not (Test-Path $capture)) { throw 'Gallery visual render missing.' }
     Copy-Item -LiteralPath $capture -Destination (Join-Path (Get-Location) 'chrome-preview/widget-gallery.png')
-    foreach ($name in @('Digital','Grande','Analógico','Pequeño','Vertical','Mediano','Digital')) {
-        $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
-        $byButton = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-        $condition = [System.Windows.Automation.AndCondition]::new($byName, $byButton)
-        $action = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-        if (-not $action) { throw "Clock editor action missing: $name" }
-        $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        Start-Sleep -Milliseconds 600
-        if ($process.HasExited) { throw "Preview exited after editing: $name" }
-        if ($null -eq [GalleryDockProbe]::Bounds($process.Id, 'WislandUI - Editor de reloj')) { throw "Clock editor not visible after: $name" }
+    $gdiSamples = @()
+    foreach ($cycle in 1..5) {
+        foreach ($name in @('Digital','Grande','Analógico','Pequeño','Vertical','Mediano','Digital')) {
+            $byName = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            $byButton = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+            $condition = [System.Windows.Automation.AndCondition]::new($byName, $byButton)
+            $action = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+            if (-not $action) { throw "Clock editor action missing: $name" }
+            $action.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            Start-Sleep -Milliseconds 600
+            if ($process.HasExited) { throw "Preview exited after editing: $name" }
+            if ($null -eq [GalleryDockProbe]::Bounds($process.Id, 'WislandUI - Editor de reloj')) { throw "Clock editor not visible after: $name" }
+        }
+        $count = [GalleryDockProbe]::GetGuiResources($process.Handle, 0)
+        if ($count -eq 0) { throw 'Could not measure GDI objects in the preview process.' }
+        $gdiSamples += $count
     }
+    Write-Host "GDI objects after equivalent edit cycles: $($gdiSamples -join ', ')"
+    if ([int]$gdiSamples[-1] - [int]$gdiSamples[0] -gt 24) { throw 'GDI handle growth exceeded the edit-cycle tolerance.' }
     Start-Sleep -Seconds 2
     if ((Test-Path $renderLog) -and (Get-Item $renderLog).Length -gt $initialLog) {
         Get-Content $renderLog -Tail 30

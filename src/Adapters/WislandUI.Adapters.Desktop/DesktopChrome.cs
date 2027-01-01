@@ -325,8 +325,7 @@ public sealed class DesktopChrome : IDisposable
 
     private void OpenTasks(IReadOnlyList<TaskWindow> windows, Point position)
     {
-        foreach (ToolStripItem item in tasks.Items.Cast<ToolStripItem>().ToArray()) { item.Image?.Dispose(); item.Dispose(); }
-        tasks.Items.Clear();
+        ClearTaskItems();
         foreach (var window in windows)
         {
             var item = new ToolStripMenuItem(window.Title);
@@ -336,6 +335,19 @@ public sealed class DesktopChrome : IDisposable
         }
         if (tasks.Items.Count == 0) tasks.Items.Add(new ToolStripMenuItem("No hay ventanas abiertas") { Enabled = false });
         tasks.Show(position);
+    }
+
+    private void ClearTaskItems()
+    {
+        while (tasks.Items.Count > 0)
+        {
+            var item = tasks.Items[0];
+            tasks.Items.RemoveAt(0);
+            var image = item.Image;
+            item.Image = null;
+            item.Dispose();
+            image?.Dispose();
+        }
     }
 
     private void OpenTray()
@@ -490,6 +502,7 @@ public sealed class DesktopChrome : IDisposable
         visibilityTimer.Dispose();
         topReservation.Dispose();
         bottomReservation.Dispose();
+        ClearTaskItems();
         tasks.Dispose();
         trayMenu.Dispose();
         bar.Dispose();
