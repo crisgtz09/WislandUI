@@ -22,12 +22,12 @@ public sealed class DesktopClockWidget : IDisposable
     private DateTimeOffset? lastTime;
 
     public DesktopClockWidget(IDesktopInfo desktop, WidgetPlacement placement, IReadOnlyList<DisplayInfo> displays,
-        ClockFace face = ClockFace.Digital)
+        ClockFace face = ClockFace.Digital, bool cleanDesktop = false)
     {
         this.desktop = desktop;
         this.face = face;
-        var bounds = WidgetViewport.Resolve(placement, displays);
-        var layer = ExplorerDesktopLayer.Find();
+        var bounds = DesktopSurfaceLayout.ResolveWidget(placement, displays);
+        var layer = ExplorerDesktopLayer.Find(cleanDesktop);
         surface = new LayeredWidgetSurface(layer, layer.ToClient(bounds.X, bounds.Y),
             new Size(bounds.Width, bounds.Height));
         var screen = displays.First(d => d.Bounds.X <= bounds.X && d.Bounds.Y <= bounds.Y &&
@@ -37,8 +37,7 @@ public sealed class DesktopClockWidget : IDisposable
 
     public static WidgetPlacement DefaultPlacement(DisplayInfo display)
     {
-        int available = (int)Math.Floor(display.WorkArea.Width / display.Scale);
-        return new WidgetPlacement(display.Id, Math.Max(0, available - DefaultWidth - 24), 24, DefaultWidth, DefaultHeight);
+        return new WidgetPlacement(display.Id, 24, 68, DefaultWidth, DefaultHeight);
     }
 
     public void Refresh()
@@ -79,3 +78,4 @@ public sealed class DesktopClockWidget : IDisposable
         else _ = wallpaper.ContinueWith(task => task.Result?.Dispose(), TaskContinuationOptions.OnlyOnRanToCompletion);
     }
 }
+

@@ -10,14 +10,14 @@ internal sealed class LayeredWidgetSurface : NativeWindow, IDisposable
     private readonly Point position;
     private readonly Size size;
 
-    public LayeredWidgetSurface(ExplorerDesktopLayer layer, Point position, Size size)
+    public LayeredWidgetSurface(ExplorerDesktopLayer layer, Point position, Size size, string title = "WislandUI Desktop Clock")
     {
         this.layer = layer;
         this.position = position;
         this.size = size;
         CreateHandle(new CreateParams
         {
-            Caption = "WislandUI Desktop Clock",
+            Caption = title,
             Parent = layer.Parent,
             Style = 0x40000000 | 0x04000000,
             ExStyle = 0x00080000 | 0x08000000 | 0x00000080 | 0x00000020,

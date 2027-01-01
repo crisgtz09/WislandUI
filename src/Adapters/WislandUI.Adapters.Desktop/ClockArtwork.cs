@@ -31,7 +31,7 @@ public static class ClockArtwork
             (bitmap.Height - heightDip * scale) / 2);
         graphics.ScaleTransform(scale, scale);
 
-        var material = new GlassMaterial(light, frost is null ? (byte)204 : (byte)122);
+        var material = new GlassMaterial(light, frost is null ? (byte)218 : (byte)112);
         material.Paint(graphics, new RectangleF(1, 1, widthDip - 2, heightDip - 2), 26, frost);
         if (face == ClockFace.Digital) DrawDigital(graphics, time, material, battery);
         else SquareClock.Draw(graphics, time, face, material);
@@ -43,7 +43,7 @@ public static class ClockArtwork
         using var clock = new Font("Segoe UI Light", 62, GraphicsUnit.Pixel);
         using var label = new Font("Segoe UI Semibold", 12, GraphicsUnit.Pixel);
         using var ink = new SolidBrush(material.Ink);
-        using var coral = new SolidBrush(material.Light ? Color.FromArgb(176, 42, 36) : Color.FromArgb(255, 105, 97));
+        using var dateInk = new SolidBrush(Color.FromArgb(210, material.Ink));
         using var line = new StringFormat(StringFormat.GenericTypographic)
         {
             FormatFlags = StringFormatFlags.NoWrap,
@@ -51,7 +51,7 @@ public static class ClockArtwork
         };
         CultureInfo culture = CultureInfo.CurrentCulture;
         string pattern = culture.TwoLetterISOLanguageName == "es" ? "dddd d 'de' MMMM" : "dddd, MMMM d";
-        graphics.DrawString(time.ToString(pattern, culture), dateFont, coral, new RectangleF(20, 12, 288, 22), line);
+        graphics.DrawString(time.ToString(pattern, culture), dateFont, dateInk, new RectangleF(20, 12, 288, 22), line);
         graphics.DrawString(time.ToString("H:mm", culture), clock, ink, 18, 34, line);
 
         if (battery is { IsPresent: true, Percentage: int percentage })

@@ -1,10 +1,11 @@
 namespace WislandUI.Domain.ControlCenter;
 
-public enum ControlTile { Wifi, Bluetooth, Brightness, Battery }
+public enum ControlTile { Wifi, Bluetooth, Brightness, Battery, Volume, Settings, FileExplorer, Media, TaskManager }
 
 public sealed class ControlLayout
 {
-    public static IReadOnlyList<ControlTile> Catalog { get; } = Array.AsReadOnly(Enum.GetValues<ControlTile>());
+    public static IReadOnlyList<ControlTile> Catalog { get; } = Array.AsReadOnly(new[] { ControlTile.Wifi, ControlTile.Bluetooth, ControlTile.Battery, ControlTile.Settings,
+        ControlTile.Brightness, ControlTile.Volume, ControlTile.FileExplorer, ControlTile.TaskManager, ControlTile.Media });
     public IReadOnlyList<ControlTile> Tiles { get; }
 
     public ControlLayout(IEnumerable<ControlTile> tiles)

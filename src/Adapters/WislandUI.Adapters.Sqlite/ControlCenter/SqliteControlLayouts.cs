@@ -25,6 +25,10 @@ public sealed class SqliteControlLayouts : IControlLayouts
         command.CommandText = "SELECT tiles FROM control_panels WHERE monitor = $id";
         command.Parameters.AddWithValue("$id", monitorId);
         if (command.ExecuteScalar() is not string saved) return new(ControlLayout.Catalog);
+        if (saved is "Wifi,Bluetooth,Brightness,Battery" or "Wifi,Bluetooth,Brightness,Battery,Volume" or
+            "Wifi,Bluetooth,Brightness,Battery,Volume,Settings,FileExplorer" or
+            "Wifi,Bluetooth,Brightness,Battery,Volume,Settings,FileExplorer,Media")
+            return new(ControlLayout.Catalog);
         return new(saved.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(Enum.Parse<ControlTile>));
     }
 

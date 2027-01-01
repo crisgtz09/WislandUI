@@ -18,11 +18,15 @@ internal sealed class DesktopEditSurface : Form
     private ClockFace face;
     private DisplayInfo display;
     private double aspect;
+    private readonly WallpaperBackdrop backdrop;
+    private bool light;
 
     public DesktopEditSurface(DisplayInfo display, Func<IReadOnlyList<DisplayInfo>> displays,
         Action<bool> dragState, Action<WidgetPlacement> dropped, Action finish)
     {
+        backdrop = new(WallpaperFrost.Load, Invalidate, "Clock editor");
         this.display = display;
+        light = theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127;
         this.displays = displays;
         this.dragState = dragState;
         this.dropped = dropped;
@@ -31,9 +35,9 @@ internal sealed class DesktopEditSurface : Form
         StartPosition = FormStartPosition.Manual;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
+        Text = "WislandUI - Editor de reloj";
         DoubleBuffered = true;
-        BackColor = Color.Magenta;
-        TransparencyKey = BackColor;
+        BackColor = Color.FromArgb(34, 36, 43);
         Cursor = Cursors.SizeAll;
         KeyPreview = true;
     }
@@ -43,22 +47,35 @@ internal sealed class DesktopEditSurface : Form
         face = selected;
         display = monitor;
         aspect = placement.Height / (double)placement.Width;
-        var area = WidgetViewport.Resolve(placement, [monitor]);
+        var area = DesktopSurfaceLayout.ResolveWidget(placement, [monitor]);
         Bounds = new Rectangle(area.X, area.Y, area.Width, area.Height);
+        _ = backdrop.RequestAsync(monitor.Bounds, area);
+        light = theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127;
         Invalidate();
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        if (Width < 1 || Height < 1) return;
+        if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
         using var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height);
-        ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, theme.GetColorValue(global::Windows.UI.ViewManagement.UIColorType.Background).G > 127, null, null);
+        try { ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, light, backdrop.Image, null); }
+        catch (Exception error) when (PaintDiagnostics.IsRecoverable(error))
+        {
+            PaintDiagnostics.Record("Clock editor", error);
+            try { ClockArtwork.Draw(bitmap, face, DateTimeOffset.Now, light, null, null); }
+            catch (Exception fallback) when (PaintDiagnostics.IsRecoverable(fallback))
+            {
+                PaintDiagnostics.Record("Clock editor fallback", fallback);
+                return;
+            }
+        }
         e.Graphics.DrawImageUnscaled(bitmap, 0, 0);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         int grip = Grip;
-        e.Graphics.FillEllipse(Brushes.WhiteSmoke, Width - grip, Height - grip, grip, grip);
+        using var handle = new SolidBrush(Color.FromArgb(210, 51, 56, 64));
+        e.Graphics.FillEllipse(handle, Width - grip, Height - grip, grip, grip);
         TextRenderer.DrawText(e.Graphics, "↘", Font, new Rectangle(Width - grip, Height - grip, grip, grip),
-            Color.Black, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
 
     private int Grip => Math.Max(16, (int)Math.Round(28 * display.Scale));
@@ -87,13 +104,14 @@ internal sealed class DesktopEditSurface : Form
             int minimum = face == ClockFace.Digital ? Math.Max(220, (int)Math.Ceiling(100 / aspect)) : 100;
             int dip = Math.Clamp((int)Math.Round((start.Width + dx) / display.Scale), minimum, Math.Max(minimum, basis * 2));
             if (Math.Abs(dip - basis) <= 14) dip = basis;
-            Size = new Size((int)Math.Round(dip * display.Scale), Math.Max(1, (int)Math.Round(dip * aspect * display.Scale)));
+            var content = DesktopSurfaceLayout.ContentArea(display);
+            Size = new Size(Math.Max(1, Math.Min(content.X + content.Width - Left, (int)Math.Round(dip * display.Scale))), Math.Max(1, Math.Min(content.Y + content.Height - Top, (int)Math.Round(dip * aspect * display.Scale))));
         }
         else
         {
-            var work = monitor.WorkArea;
-            int w = (int)Math.Round(start.Width * monitor.Scale / display.Scale);
-            int h = (int)Math.Round(start.Height * monitor.Scale / display.Scale);
+            var work = DesktopSurfaceLayout.ContentArea(monitor);
+            int w = Math.Min(work.Width, (int)Math.Round(start.Width * monitor.Scale / display.Scale));
+            int h = Math.Min(work.Height, (int)Math.Round(start.Height * monitor.Scale / display.Scale));
             int x = start.X + dx, y = start.Y + dy;
             int margin = (int)Math.Round(24 * monitor.Scale);
             int tolerance = (int)Math.Round(14 * monitor.Scale);
@@ -103,7 +121,7 @@ internal sealed class DesktopEditSurface : Form
                 return Math.Abs((long)nearest - value) <= tolerance ? nearest : value;
             }
             x = Snap(x, work.X + margin, work.X + work.Width - w - margin, work.X + (work.Width - w) / 2);
-            y = Snap(y, work.Y + (int)Math.Round(50 * monitor.Scale));
+            y = Snap(y, work.Y + (int)Math.Round(4 * monitor.Scale));
             Bounds = new Rectangle(Math.Clamp(x, work.X, work.X + Math.Max(0, work.Width - w)),
                 Math.Clamp(y, work.Y, work.Y + Math.Max(0, work.Height - h)), w, h);
         }
@@ -123,6 +141,20 @@ internal sealed class DesktopEditSurface : Form
             Math.Max(1, (int)Math.Round(Width / target.Scale)), Math.Max(1, (int)Math.Round(Height / target.Scale)));
         dropped(placement);
         dragState(false);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (Width < 2 || Height < 2) return;
+        using var shape = GlassMaterial.Rounded(new RectangleF(0, 0, Width, Height), Math.Min(24 * (float)(display?.Scale ?? 1), Math.Min(Width, Height) / 2f));
+        Region = new Region(shape);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) backdrop.Dispose();
+        base.Dispose(disposing);
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
@@ -148,3 +180,4 @@ public sealed class DesktopEditSession : IDisposable
     public void Dispose() => surface.Dispose();
     private sealed record WindowOwner(nint Handle) : IWin32Window;
 }
+

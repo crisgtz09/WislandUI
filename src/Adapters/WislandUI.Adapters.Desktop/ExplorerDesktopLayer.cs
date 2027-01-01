@@ -8,16 +8,18 @@ public sealed class ExplorerDesktopLayer
     private const uint DesktopLayerMessage = 0x052C;
     private readonly IntPtr parent;
     private readonly IntPtr insertAfter;
+    private readonly IntPtr iconAnchor;
 
-    private ExplorerDesktopLayer(IntPtr parent, IntPtr insertAfter)
+    private ExplorerDesktopLayer(IntPtr parent, IntPtr insertAfter, IntPtr iconAnchor = default)
     {
         this.parent = parent;
         this.insertAfter = insertAfter;
+        this.iconAnchor = iconAnchor;
     }
 
     public IntPtr Parent => parent;
 
-    public static ExplorerDesktopLayer Find()
+    public static ExplorerDesktopLayer Find(bool cleanDesktop = false)
     {
         var progman = FindWindow("Progman", null);
         if (progman == IntPtr.Zero)
@@ -25,7 +27,7 @@ public sealed class ExplorerDesktopLayer
             throw new InvalidOperationException("Explorer desktop is not available.");
         }
 
-        var layer = Discover(progman);
+        var layer = cleanDesktop ? DiscoverCleanLayer() ?? Discover(progman) : Discover(progman);
         if (layer is not null)
         {
             return layer;
@@ -50,6 +52,25 @@ public sealed class ExplorerDesktopLayer
         }
 
         throw new InvalidOperationException("A safe desktop layer below Explorer icons was not found.");
+    }
+
+    private static ExplorerDesktopLayer? DiscoverCleanLayer()
+    {
+        var shell = GetShellWindow();
+        if (shell == IntPtr.Zero) return null;
+        GetWindowThreadProcessId(shell, out uint owner);
+        var root = IntPtr.Zero;
+        while ((root = FindWindowEx(IntPtr.Zero, root, null, null)) != IntPtr.Zero)
+        {
+            GetWindowThreadProcessId(root, out uint process);
+            if (process != owner || !IsWindowVisible(root)) continue;
+            var view = FindWindowEx(root, IntPtr.Zero, "SHELLDLL_DefView", null);
+            if (view == IntPtr.Zero) continue;
+            var list = FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+            if (list != IntPtr.Zero && !IsWindowVisible(list))
+                return new ExplorerDesktopLayer(root, IntPtr.Zero, view);
+        }
+        return null;
     }
 
     private static ExplorerDesktopLayer? Discover(IntPtr progman)
@@ -107,7 +128,12 @@ public sealed class ExplorerDesktopLayer
             throw new InvalidOperationException("The Explorer desktop layer was lost.");
         }
 
-        if (insertAfter != IntPtr.Zero && GetWindow(window, 3) != insertAfter)
+        if (iconAnchor != IntPtr.Zero && IsBelow(window, iconAnchor))
+        {
+            if (!SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+        else if (insertAfter != IntPtr.Zero && !IsBelow(window, insertAfter))
         {
             if (!SetWindowPos(window, insertAfter, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010))
             {
@@ -116,12 +142,22 @@ public sealed class ExplorerDesktopLayer
         }
     }
 
+    private static bool IsBelow(IntPtr window, IntPtr anchor)
+    {
+        for (var previous = GetWindow(window, 3); previous != IntPtr.Zero; previous = GetWindow(previous, 3))
+            if (previous == anchor) return true;
+        return false;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint(int x, int y)
     {
         public int X = x;
         public int Y = y;
     }
+
+    [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindow(string className, string? windowName);
@@ -151,3 +187,4 @@ public sealed class ExplorerDesktopLayer
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
 }
+
